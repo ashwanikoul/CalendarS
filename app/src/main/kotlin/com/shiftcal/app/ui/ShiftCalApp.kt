@@ -182,6 +182,11 @@ fun ShiftCalApp(
                     val todayDateText = today.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))
                     TopAppBar(
                         title = {
+                            val headerBase = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 20.sp,
+                                lineHeight = 24.sp,
+                                letterSpacing = (-0.35).sp,
+                            )
                             Row(
                                 modifier = Modifier
                                     .clickable(
@@ -191,28 +196,26 @@ fun ShiftCalApp(
                                     )
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Text(
                                     text = todayDayText,
-                                    fontSize = 21.sp,
-                                    lineHeight = 25.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    style = headerBase,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = "·",
-                                    fontSize = 21.sp,
-                                    lineHeight = 25.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    style = headerBase,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                                 )
                                 Text(
                                     text = todayDateText,
-                                    fontSize = 21.sp,
-                                    lineHeight = 25.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    style = headerBase,
+                                    fontWeight = FontWeight.Normal,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -712,8 +715,12 @@ fun ShiftCalApp(
                                 ) { title ->
                                     Text(
                                         text = title,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontSize = 16.sp,
+                                            letterSpacing = (-0.25).sp,
+                                        ),
                                         fontWeight = FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
                                         maxLines = 1,
                                     )
                                 }

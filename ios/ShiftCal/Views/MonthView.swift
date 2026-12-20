@@ -30,7 +30,8 @@ struct MonthGridView: View {
 
         VStack(alignment: .leading, spacing: 6) {
             Text(monthHeaderTitle)
-                .font(.title2.weight(.bold))
+                .font(.system(size: 22, weight: .semibold))
+                .tracking(-0.4)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
@@ -41,8 +42,8 @@ struct MonthGridView: View {
                     ForEach(weekdayLabels, id: \.self) { label in
                         let isWeekend = (label == "Sat" || label == "Sun")
                         Text(label.uppercased())
-                            .font(.system(size: 12, weight: .bold))
-                            .tracking(0.6)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .tracking(0.4)
                             .foregroundStyle(isWeekend ? ShiftPalette.brandPrimary(isDark: isDark) : .secondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 9)

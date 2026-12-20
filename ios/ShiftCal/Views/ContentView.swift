@@ -70,15 +70,17 @@ struct ContentView: View {
                 // Top Bar: Large Borderless Today Day & Date Header + Paint + Settings
                 HStack(spacing: 8) {
                     Button { store.jumpToToday() } label: {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 5) {
                             Text(todayDayLabel)
-                                .font(.title3.weight(.bold))
+                                .font(.system(size: 20, weight: .semibold))
+                                .tracking(-0.35)
                                 .foregroundStyle(ShiftPalette.brandPrimary(isDark: isDark))
                             Text("·")
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(.secondary.opacity(0.6))
                             Text(todayDateLabel)
-                                .font(.title3.weight(.medium))
+                                .font(.system(size: 20, weight: .regular))
+                                .tracking(-0.35)
                                 .foregroundStyle(.primary)
                         }
                         .lineLimit(1)
@@ -342,7 +344,9 @@ struct ContentView: View {
                         }
                         Spacer()
                         Text(periodTitle)
-                            .font(.body.weight(.regular))
+                            .font(.system(size: 16, weight: .regular))
+                            .tracking(-0.25)
+                            .foregroundStyle(.primary.opacity(0.9))
                             .lineLimit(1)
                         Spacer()
                         Button { store.nextPeriod() } label: {

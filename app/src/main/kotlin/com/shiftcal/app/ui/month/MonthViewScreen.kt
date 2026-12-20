@@ -95,7 +95,7 @@ fun MonthGridView(
             Text(
                 text = headerTitle,
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
             )
@@ -137,10 +137,10 @@ fun MonthGridView(
                             text = dow.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase(),
                             modifier = Modifier.weight(1f),
                             textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                letterSpacing = 0.6.sp,
-                                fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 11.5.sp,
+                                letterSpacing = 0.4.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (isWeekend) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -250,9 +250,10 @@ private fun MonthDayCell(
                 text = date.dayOfMonth.toString(),
                 fontSize = 15.sp,
                 lineHeight = 16.sp,
+                letterSpacing = (-0.2).sp,
                 textAlign = TextAlign.Center,
                 fontWeight = when {
-                    isToday -> FontWeight.Bold
+                    isToday -> FontWeight.SemiBold
                     shift != null -> FontWeight.SemiBold
                     else -> FontWeight.Medium
                 },
