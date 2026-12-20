@@ -183,8 +183,8 @@ fun ShiftCalApp(
                     TopAppBar(
                         title = {
                             val headerBase = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 20.sp,
-                                lineHeight = 24.sp,
+                                fontSize = 22.sp,
+                                lineHeight = 26.sp,
                                 letterSpacing = (-0.35).sp,
                             )
                             Row(

@@ -30,8 +30,8 @@ struct MonthGridView: View {
 
         VStack(alignment: .leading, spacing: 6) {
             Text(monthHeaderTitle)
-                .font(.system(size: 22, weight: .semibold))
-                .tracking(-0.4)
+                .font(.system(size: 22, weight: .regular))
+                .tracking(-0.35)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 10)
                 .padding(.top, 2)

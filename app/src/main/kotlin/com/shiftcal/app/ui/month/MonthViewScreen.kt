@@ -94,8 +94,12 @@ fun MonthGridView(
         if (showMonthHeader) {
             Text(
                 text = headerTitle,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 22.sp,
+                    lineHeight = 26.sp,
+                    letterSpacing = (-0.35).sp,
+                ),
+                fontWeight = FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
             )

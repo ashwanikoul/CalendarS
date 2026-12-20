@@ -72,14 +72,14 @@ struct ContentView: View {
                     Button { store.jumpToToday() } label: {
                         HStack(spacing: 5) {
                             Text(todayDayLabel)
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: 22, weight: .semibold))
                                 .tracking(-0.35)
                                 .foregroundStyle(ShiftPalette.brandPrimary(isDark: isDark))
                             Text("·")
-                                .font(.system(size: 20, weight: .medium))
+                                .font(.system(size: 22, weight: .medium))
                                 .foregroundStyle(.secondary.opacity(0.6))
                             Text(todayDateLabel)
-                                .font(.system(size: 20, weight: .regular))
+                                .font(.system(size: 22, weight: .regular))
                                 .tracking(-0.35)
                                 .foregroundStyle(.primary)
                         }
