@@ -1,5 +1,6 @@
 package com.shiftcal.app.ui.timeline
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +32,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,20 +67,44 @@ fun WeekTimelineView(
     onDayHeaderClick: (LocalDate) -> Unit,
     onEventClick: (CalendarEvent) -> Unit,
     modifier: Modifier = Modifier,
+    syncedScrollPx: Int? = null,
+    isActivePage: Boolean = true,
+    onScrollPxChanged: (Int) -> Unit = {},
 ) {
     val isDark = LocalShiftCalDarkTheme.current
     val today = LocalDate.now()
     val hourHeight = 52.dp
-    val scrollState = rememberScrollState()
     val density = LocalDensity.current
+    val defaultSixAmPx = with(density) { (hourHeight * 6).roundToPx() }
+    val scrollState = rememberScrollState(initial = syncedScrollPx ?: defaultSixAmPx)
 
-    LaunchedEffect(Unit) {
-        // Scroll initially to 06:00 for quick daylight visibility
-        val sixAmPx = with(density) { (hourHeight * 6).roundToPx() }
-        scrollState.scrollTo(sixAmPx)
+    // Keep adjacent pager pages aligned to the active page's vertical hour position
+    LaunchedEffect(scrollState, isActivePage) {
+        if (isActivePage) {
+            snapshotFlow { scrollState.value }
+                .distinctUntilChanged()
+                .collect { onScrollPxChanged(it) }
+        }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    LaunchedEffect(syncedScrollPx, isActivePage) {
+        if (!isActivePage && syncedScrollPx != null && scrollState.value != syncedScrollPx) {
+            scrollState.scrollTo(syncedScrollPx)
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         // Week header row with shift badges & all-day chips
         Row(
             modifier = Modifier
@@ -207,6 +234,7 @@ fun WeekTimelineView(
                 }
             }
         }
+        }
     }
 }
 
@@ -218,20 +246,44 @@ fun DayTimelineView(
     onAddEventClick: () -> Unit,
     onEventClick: (CalendarEvent) -> Unit,
     modifier: Modifier = Modifier,
+    syncedScrollPx: Int? = null,
+    isActivePage: Boolean = true,
+    onScrollPxChanged: (Int) -> Unit = {},
 ) {
     val isDark = LocalShiftCalDarkTheme.current
     val hourHeight = 60.dp
-    val scrollState = rememberScrollState()
     val density = LocalDensity.current
+    val defaultHour = schedule.primaryShift?.takeIf { !it.isAllDay }?.startMinute?.div(60)?.minus(1)?.coerceIn(0, 18) ?: 7
+    val defaultPx = with(density) { (hourHeight * defaultHour).roundToPx() }
+    val scrollState = rememberScrollState(initial = syncedScrollPx ?: defaultPx)
     val dateFormatter = DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault())
 
-    LaunchedEffect(date) {
-        val targetHour = schedule.primaryShift?.takeIf { !it.isAllDay }?.startMinute?.div(60)?.minus(1)?.coerceIn(0, 18) ?: 7
-        val px = with(density) { (hourHeight * targetHour).roundToPx() }
-        scrollState.scrollTo(px)
+    LaunchedEffect(scrollState, isActivePage) {
+        if (isActivePage) {
+            snapshotFlow { scrollState.value }
+                .distinctUntilChanged()
+                .collect { onScrollPxChanged(it) }
+        }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    LaunchedEffect(syncedScrollPx, isActivePage) {
+        if (!isActivePage && syncedScrollPx != null && scrollState.value != syncedScrollPx) {
+            scrollState.scrollTo(syncedScrollPx)
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         // Day summary card
         val shift = schedule.primaryShift
         val cardBg = if (shift != null) {
@@ -356,6 +408,7 @@ fun DayTimelineView(
                         .fillMaxHeight(),
                 )
             }
+        }
         }
     }
 }

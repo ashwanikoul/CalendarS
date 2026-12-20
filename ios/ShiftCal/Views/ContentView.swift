@@ -13,21 +13,24 @@ struct ContentView: View {
     @State private var showNewTagSheet = false
     @State private var showNewEventSheet = false
     @State private var editingEvent: CalendarEventItem?
+    @State private var monthPageOffset: Int? = 0
+    @State private var weekPageOffset: Int? = 0
+    @State private var dayPageOffset: Int? = 0
+    @State private var baseMonthAnchor: YearMonthKey = .current
+    @State private var baseDayAnchor: CalendarDay = .today
 
     private var isDark: Bool { colorScheme == .dark }
 
-    private var periodSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 28, coordinateSpace: .local)
-            .onEnded { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                guard abs(dx) > 55, abs(dx) > abs(dy) * 1.25 else { return }
-                if dx < 0 {
-                    store.nextPeriod()
-                } else {
-                    store.previousPeriod()
-                }
-            }
+    private func monthOffset(from base: YearMonthKey, to target: YearMonthKey) -> Int {
+        (target.year - base.year) * 12 + (target.month - base.month)
+    }
+
+    private func daysBetween(_ start: CalendarDay, _ end: CalendarDay) -> Int {
+        Calendar.current.dateComponents([.day], from: start.toDate(), to: end.toDate()).day ?? 0
+    }
+
+    private func weekStart(for day: CalendarDay) -> CalendarDay {
+        ShiftTimeUtils.weekDays(anchor: day, weekStartDay: store.preferences.weekStartDay).first ?? day
     }
 
     private var todayDayLabel: String {
@@ -141,48 +144,150 @@ struct ContentView: View {
                     )
                 }
 
-                // Main Content
+                // Main Content with smooth native finger-tracking paging
                 switch store.viewMode {
                 case .month:
-                    MonthGridView(
-                        displayedMonth: store.displayedMonth,
-                        weekStartDay: store.preferences.weekStartDay,
-                        selectedDay: store.selectedDay,
-                        schedules: store.schedules,
-                        isPaintMode: store.isPaintMode,
-                        onDayTap: { day in
-                            store.selectedDay = day
-                            if store.isPaintMode {
-                                store.applyActiveBrush(to: day)
-                            } else {
-                                showDaySheet = true
+                    let monthOffsets = Array(-60...60)
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(monthOffsets, id: \.self) { offset in
+                                let pageMonth = baseMonthAnchor.addingMonths(offset)
+                                MonthGridView(
+                                    displayedMonth: pageMonth,
+                                    weekStartDay: store.preferences.weekStartDay,
+                                    selectedDay: store.selectedDay,
+                                    schedules: store.schedules,
+                                    isPaintMode: store.isPaintMode,
+                                    onDayTap: { day in
+                                        store.selectedDay = day
+                                        if store.isPaintMode {
+                                            store.applyActiveBrush(to: day)
+                                        } else {
+                                            showDaySheet = true
+                                        }
+                                    }
+                                )
+                                .containerRelativeFrame([.horizontal, .vertical])
+                                .id(offset)
                             }
                         }
-                    )
-                    .simultaneousGesture(periodSwipeGesture)
+                        .scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $monthPageOffset)
+                    .onAppear {
+                        monthPageOffset = monthOffset(from: baseMonthAnchor, to: store.displayedMonth)
+                    }
+                    .onChange(of: monthPageOffset) { _, newOffset in
+                        guard let offset = newOffset else { return }
+                        let newMonth = baseMonthAnchor.addingMonths(offset)
+                        if newMonth != store.displayedMonth {
+                            store.setDisplayedMonth(newMonth)
+                        }
+                    }
+                    .onChange(of: store.displayedMonth) { _, newMonth in
+                        let target = monthOffset(from: baseMonthAnchor, to: newMonth)
+                        if monthPageOffset != target {
+                            withAnimation(.snappy(duration: 0.32)) {
+                                monthPageOffset = target
+                            }
+                        }
+                    }
 
                 case .week:
-                    WeekTimelineView(
-                        weekDays: store.weekDays,
-                        selectedDay: store.selectedDay,
-                        schedules: store.schedules,
-                        onDayHeaderTap: { day in
-                            store.selectedDay = day
-                            showDaySheet = true
-                        },
-                        onEventTap: { ev in editingEvent = ev }
-                    )
-                    .simultaneousGesture(periodSwipeGesture)
+                    let weekOffsets = Array(-104...104)
+                    let baseWeekStart = weekStart(for: baseDayAnchor)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 0) {
+                            ForEach(weekOffsets, id: \.self) { offset in
+                                let pageStart = baseWeekStart.addingDays(offset * 7)
+                                let pageWeek = (0..<7).map { pageStart.addingDays($0) }
+                                WeekTimelineView(
+                                    weekDays: pageWeek,
+                                    selectedDay: store.selectedDay,
+                                    schedules: store.schedules,
+                                    onDayHeaderTap: { day in
+                                        store.selectedDay = day
+                                        showDaySheet = true
+                                    },
+                                    onEventTap: { ev in editingEvent = ev }
+                                )
+                                .containerRelativeFrame([.horizontal, .vertical])
+                                .id(offset)
+                            }
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $weekPageOffset)
+                    .onAppear {
+                        let curStart = weekStart(for: store.selectedDay)
+                        weekPageOffset = daysBetween(baseWeekStart, curStart) / 7
+                    }
+                    .onChange(of: weekPageOffset) { _, newOffset in
+                        guard let offset = newOffset else { return }
+                        let pageStart = baseWeekStart.addingDays(offset * 7)
+                        let curStart = weekStart(for: store.selectedDay)
+                        if pageStart != curStart {
+                            let dayInWeek = max(0, min(6, daysBetween(curStart, store.selectedDay)))
+                            store.setSelectedDayFromPager(pageStart.addingDays(dayInWeek))
+                        }
+                    }
+                    .onChange(of: store.selectedDay) { _, newDay in
+                        let target = daysBetween(baseWeekStart, weekStart(for: newDay)) / 7
+                        if weekPageOffset != target {
+                            withAnimation(.snappy(duration: 0.32)) {
+                                weekPageOffset = target
+                            }
+                        }
+                    }
 
                 case .day:
-                    DayTimelineView(
-                        day: store.selectedDay,
-                        schedule: store.selectedDaySchedule,
-                        onEditShift: { showDaySheet = true },
-                        onAddEvent: { showNewEventSheet = true },
-                        onEventTap: { ev in editingEvent = ev }
-                    )
-                    .simultaneousGesture(periodSwipeGesture)
+                    let dayOffsets = Array(-365...365)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 0) {
+                            ForEach(dayOffsets, id: \.self) { offset in
+                                let pageDay = baseDayAnchor.addingDays(offset)
+                                let pageSchedule = store.schedules[pageDay] ?? DaySchedule(day: pageDay)
+                                DayTimelineView(
+                                    day: pageDay,
+                                    schedule: pageSchedule,
+                                    onEditShift: {
+                                        store.selectedDay = pageDay
+                                        showDaySheet = true
+                                    },
+                                    onAddEvent: {
+                                        store.selectedDay = pageDay
+                                        showNewEventSheet = true
+                                    },
+                                    onEventTap: { ev in editingEvent = ev }
+                                )
+                                .containerRelativeFrame([.horizontal, .vertical])
+                                .id(offset)
+                            }
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $dayPageOffset)
+                    .onAppear {
+                        dayPageOffset = daysBetween(baseDayAnchor, store.selectedDay)
+                    }
+                    .onChange(of: dayPageOffset) { _, newOffset in
+                        guard let offset = newOffset else { return }
+                        let pageDay = baseDayAnchor.addingDays(offset)
+                        if pageDay != store.selectedDay {
+                            store.setSelectedDayFromPager(pageDay)
+                        }
+                    }
+                    .onChange(of: store.selectedDay) { _, newDay in
+                        let target = daysBetween(baseDayAnchor, newDay)
+                        if dayPageOffset != target {
+                            withAnimation(.snappy(duration: 0.32)) {
+                                dayPageOffset = target
+                            }
+                        }
+                    }
                 }
 
                 // Bottom Month / Week / Day Navigation Bar

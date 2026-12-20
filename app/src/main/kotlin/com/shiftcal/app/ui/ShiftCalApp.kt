@@ -4,10 +4,17 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +23,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -37,22 +49,26 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.CalendarViewMode
+import com.shiftcal.app.domain.model.DaySchedule
 import com.shiftcal.app.domain.model.ShiftPreset
+import com.shiftcal.app.domain.model.ShiftTimeUtils
 import com.shiftcal.app.ui.editor.CustomShiftDialog
 import com.shiftcal.app.ui.editor.EventEditorDialog
 import com.shiftcal.app.ui.editor.SecondaryTagDialog
@@ -65,9 +81,19 @@ import com.shiftcal.app.ui.settings.SettingsScreen
 import com.shiftcal.app.ui.theme.ShiftCalTheme
 import com.shiftcal.app.ui.timeline.DayTimelineView
 import com.shiftcal.app.ui.timeline.WeekTimelineView
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.absoluteValue
+
+private const val PAGER_PAGE_COUNT = 2400
+private const val PAGER_BASE_PAGE = 1200
+private const val DAY_PAGE_COUNT = 10000
+private const val DAY_BASE_PAGE = 5000
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -256,8 +282,15 @@ fun ShiftCalApp(
                         )
                     }
 
-                    // Active Calendar View
-                    val periodTitleText = when (state.viewMode) {
+                    // Live period title (updated directly by the active pager while dragging)
+                    val baseMonth = remember { YearMonth.now() }
+                    val baseToday = remember { LocalDate.now() }
+                    var livePeriodTitle by remember { mutableStateOf<String?>(null) }
+                    LaunchedEffect(state.viewMode) {
+                        livePeriodTitle = null
+                    }
+
+                    val fallbackPeriodTitle = when (state.viewMode) {
                         CalendarViewMode.MONTH -> state.displayedMonth.format(
                             DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()),
                         )
@@ -270,52 +303,283 @@ fun ShiftCalApp(
                             DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault()),
                         )
                     }
+                    val periodTitleText = livePeriodTitle ?: fallbackPeriodTitle
 
+                    // Active Calendar View with smooth finger-tracking paging
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
                     ) {
-                        val periodSwipeModifier = Modifier.calendarPeriodSwipe(
-                            onSwipeLeftNext = { viewModel.nextPeriod() },
-                            onSwipeRightPrevious = { viewModel.previousPeriod() },
-                        )
+                        AnimatedContent(
+                            targetState = state.viewMode,
+                            transitionSpec = {
+                                (fadeIn(tween(200)) + scaleIn(initialScale = 0.985f, animationSpec = tween(200)))
+                                    .togetherWith(fadeOut(tween(150)))
+                            },
+                            label = "viewModeTransition",
+                        ) { mode ->
+                            when (mode) {
+                                CalendarViewMode.MONTH -> {
+                                    val targetMonthPage = (
+                                        PAGER_BASE_PAGE + ChronoUnit.MONTHS.between(baseMonth, state.displayedMonth).toInt()
+                                    ).coerceIn(0, PAGER_PAGE_COUNT - 1)
+                                    val monthPagerState = rememberPagerState(
+                                        initialPage = targetMonthPage,
+                                        pageCount = { PAGER_PAGE_COUNT },
+                                    )
+                                    val latestDisplayedMonth by rememberUpdatedState(state.displayedMonth)
 
-                        when (state.viewMode) {
-                            CalendarViewMode.MONTH -> {
-                                MonthGridView(
-                                    displayedMonth = state.displayedMonth,
-                                    weekStartDay = state.preferences.weekStartDay,
-                                    selectedDate = state.selectedDate,
-                                    schedules = state.schedules,
-                                    isPaintMode = state.isPaintMode,
-                                    onDateClick = { viewModel.onDateTappedInMonth(it) },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(periodSwipeModifier),
-                                )
-                            }
+                                    LaunchedEffect(monthPagerState) {
+                                        snapshotFlow { monthPagerState.currentPage }
+                                            .distinctUntilChanged()
+                                            .collect { page ->
+                                                val m = baseMonth.plusMonths((page - PAGER_BASE_PAGE).toLong())
+                                                livePeriodTitle = m.format(
+                                                    DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()),
+                                                )
+                                            }
+                                    }
 
-                            CalendarViewMode.WEEK -> {
-                                WeekTimelineView(
-                                    weekDates = state.weekDates,
-                                    selectedDate = state.selectedDate,
-                                    schedules = state.schedules,
-                                    onDayHeaderClick = { date -> viewModel.selectDate(date, openSheet = true) },
-                                    onEventClick = { ev -> editingEvent = ev },
-                                    modifier = periodSwipeModifier,
-                                )
-                            }
+                                    LaunchedEffect(monthPagerState) {
+                                        snapshotFlow { monthPagerState.settledPage }
+                                            .distinctUntilChanged()
+                                            .collect { settled ->
+                                                val settledMonth = baseMonth.plusMonths((settled - PAGER_BASE_PAGE).toLong())
+                                                if (settledMonth != latestDisplayedMonth) {
+                                                    viewModel.setDisplayedMonth(settledMonth)
+                                                }
+                                            }
+                                    }
 
-                            CalendarViewMode.DAY -> {
-                                DayTimelineView(
-                                    date = state.selectedDate,
-                                    schedule = state.selectedDaySchedule,
-                                    onEditShiftClick = { viewModel.selectDate(state.selectedDate, openSheet = true) },
-                                    onAddEventClick = { showNewEventDialog = true },
-                                    onEventClick = { ev -> editingEvent = ev },
-                                    modifier = periodSwipeModifier,
-                                )
+                                    LaunchedEffect(targetMonthPage) {
+                                        if (monthPagerState.targetPage != targetMonthPage) {
+                                            val dist = abs(monthPagerState.currentPage - targetMonthPage)
+                                            if (dist <= 6) {
+                                                monthPagerState.animateScrollToPage(
+                                                    page = targetMonthPage,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow,
+                                                    ),
+                                                )
+                                            } else {
+                                                monthPagerState.scrollToPage(targetMonthPage)
+                                            }
+                                        }
+                                    }
+
+                                    VerticalPager(
+                                        state = monthPagerState,
+                                        beyondViewportPageCount = 1,
+                                        pageSpacing = 12.dp,
+                                        flingBehavior = PagerDefaults.flingBehavior(
+                                            state = monthPagerState,
+                                            snapPositionalThreshold = 0.22f,
+                                            snapAnimationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
+                                        ),
+                                        modifier = Modifier.fillMaxSize(),
+                                    ) { page ->
+                                        val pageMonth = baseMonth.plusMonths((page - PAGER_BASE_PAGE).toLong())
+                                        MonthGridView(
+                                            displayedMonth = pageMonth,
+                                            weekStartDay = state.preferences.weekStartDay,
+                                            selectedDate = state.selectedDate,
+                                            schedules = state.schedules,
+                                            isPaintMode = state.isPaintMode,
+                                            onDateClick = { viewModel.onDateTappedInMonth(it) },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .pagerCardTransition(monthPagerState, page),
+                                        )
+                                    }
+                                }
+
+                                CalendarViewMode.WEEK -> {
+                                    key(state.preferences.weekStartDay) {
+                                        val baseWeekStart = remember(state.preferences.weekStartDay) {
+                                            ShiftTimeUtils.weekDates(baseToday, state.preferences.weekStartDay).first()
+                                        }
+                                        val selectedWeekStart = ShiftTimeUtils.weekDates(
+                                            state.selectedDate,
+                                            state.preferences.weekStartDay,
+                                        ).first()
+                                        val targetWeekPage = (
+                                            PAGER_BASE_PAGE + ChronoUnit.WEEKS.between(baseWeekStart, selectedWeekStart).toInt()
+                                        ).coerceIn(0, PAGER_PAGE_COUNT - 1)
+                                        val weekPagerState = rememberPagerState(
+                                            initialPage = targetWeekPage,
+                                            pageCount = { PAGER_PAGE_COUNT },
+                                        )
+                                        val latestSelectedDate by rememberUpdatedState(state.selectedDate)
+                                        var sharedWeekScrollPx by remember { mutableStateOf<Int?>(null) }
+
+                                        LaunchedEffect(weekPagerState) {
+                                            val fmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
+                                            snapshotFlow { weekPagerState.currentPage }
+                                                .distinctUntilChanged()
+                                                .collect { page ->
+                                                    val wStart = baseWeekStart.plusWeeks((page - PAGER_BASE_PAGE).toLong())
+                                                    val wEnd = wStart.plusDays(6)
+                                                    livePeriodTitle = "${wStart.format(fmt)} – ${wEnd.format(fmt)}"
+                                                }
+                                        }
+
+                                        LaunchedEffect(weekPagerState) {
+                                            snapshotFlow { weekPagerState.settledPage }
+                                                .distinctUntilChanged()
+                                                .collect { settled ->
+                                                    val settledWeekStart = baseWeekStart.plusWeeks((settled - PAGER_BASE_PAGE).toLong())
+                                                    val currentStart = ShiftTimeUtils.weekDates(
+                                                        latestSelectedDate,
+                                                        state.preferences.weekStartDay,
+                                                    ).first()
+                                                    if (settledWeekStart != currentStart) {
+                                                        val dayOffset = ChronoUnit.DAYS.between(currentStart, latestSelectedDate)
+                                                            .coerceIn(0, 6)
+                                                        viewModel.setSelectedDateFromPager(settledWeekStart.plusDays(dayOffset))
+                                                    }
+                                                }
+                                        }
+
+                                        LaunchedEffect(targetWeekPage) {
+                                            if (weekPagerState.targetPage != targetWeekPage) {
+                                                val dist = abs(weekPagerState.currentPage - targetWeekPage)
+                                                if (dist <= 6) {
+                                                    weekPagerState.animateScrollToPage(
+                                                        page = targetWeekPage,
+                                                        animationSpec = spring(
+                                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                                            stiffness = Spring.StiffnessMediumLow,
+                                                        ),
+                                                    )
+                                                } else {
+                                                    weekPagerState.scrollToPage(targetWeekPage)
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalPager(
+                                            state = weekPagerState,
+                                            beyondViewportPageCount = 1,
+                                            pageSpacing = 12.dp,
+                                            flingBehavior = PagerDefaults.flingBehavior(
+                                                state = weekPagerState,
+                                                snapPositionalThreshold = 0.22f,
+                                                snapAnimationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow,
+                                                ),
+                                            ),
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) { page ->
+                                            val pageWeekStart = baseWeekStart.plusWeeks((page - PAGER_BASE_PAGE).toLong())
+                                            val pageWeekDates = remember(pageWeekStart) {
+                                                List(7) { idx -> pageWeekStart.plusDays(idx.toLong()) }
+                                            }
+                                            WeekTimelineView(
+                                                weekDates = pageWeekDates,
+                                                selectedDate = state.selectedDate,
+                                                schedules = state.schedules,
+                                                onDayHeaderClick = { date -> viewModel.selectDate(date, openSheet = true) },
+                                                onEventClick = { ev -> editingEvent = ev },
+                                                syncedScrollPx = sharedWeekScrollPx,
+                                                isActivePage = (page == weekPagerState.currentPage),
+                                                onScrollPxChanged = { sharedWeekScrollPx = it },
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .pagerCardTransition(weekPagerState, page),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                CalendarViewMode.DAY -> {
+                                    val targetDayPage = (
+                                        DAY_BASE_PAGE + ChronoUnit.DAYS.between(baseToday, state.selectedDate).toInt()
+                                    ).coerceIn(0, DAY_PAGE_COUNT - 1)
+                                    val dayPagerState = rememberPagerState(
+                                        initialPage = targetDayPage,
+                                        pageCount = { DAY_PAGE_COUNT },
+                                    )
+                                    val latestSelectedDate by rememberUpdatedState(state.selectedDate)
+                                    var sharedDayScrollPx by remember { mutableStateOf<Int?>(null) }
+
+                                    LaunchedEffect(dayPagerState) {
+                                        val fmt = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
+                                        snapshotFlow { dayPagerState.currentPage }
+                                            .distinctUntilChanged()
+                                            .collect { page ->
+                                                val d = baseToday.plusDays((page - DAY_BASE_PAGE).toLong())
+                                                livePeriodTitle = d.format(fmt)
+                                            }
+                                    }
+
+                                    LaunchedEffect(dayPagerState) {
+                                        snapshotFlow { dayPagerState.settledPage }
+                                            .distinctUntilChanged()
+                                            .collect { settled ->
+                                                val settledDate = baseToday.plusDays((settled - DAY_BASE_PAGE).toLong())
+                                                if (settledDate != latestSelectedDate) {
+                                                    viewModel.setSelectedDateFromPager(settledDate)
+                                                }
+                                            }
+                                    }
+
+                                    LaunchedEffect(targetDayPage) {
+                                        if (dayPagerState.targetPage != targetDayPage) {
+                                            val dist = abs(dayPagerState.currentPage - targetDayPage)
+                                            if (dist <= 6) {
+                                                dayPagerState.animateScrollToPage(
+                                                    page = targetDayPage,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow,
+                                                    ),
+                                                )
+                                            } else {
+                                                dayPagerState.scrollToPage(targetDayPage)
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalPager(
+                                        state = dayPagerState,
+                                        beyondViewportPageCount = 1,
+                                        pageSpacing = 12.dp,
+                                        flingBehavior = PagerDefaults.flingBehavior(
+                                            state = dayPagerState,
+                                            snapPositionalThreshold = 0.22f,
+                                            snapAnimationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
+                                        ),
+                                        modifier = Modifier.fillMaxSize(),
+                                    ) { page ->
+                                        val pageDate = baseToday.plusDays((page - DAY_BASE_PAGE).toLong())
+                                        val pageSchedule = state.schedules[pageDate] ?: DaySchedule(date = pageDate)
+                                        DayTimelineView(
+                                            date = pageDate,
+                                            schedule = pageSchedule,
+                                            onEditShiftClick = { viewModel.selectDate(pageDate, openSheet = true) },
+                                            onAddEventClick = {
+                                                viewModel.setSelectedDateFromPager(pageDate)
+                                                showNewEventDialog = true
+                                            },
+                                            onEventClick = { ev -> editingEvent = ev },
+                                            syncedScrollPx = sharedDayScrollPx,
+                                            isActivePage = (page == dayPagerState.currentPage),
+                                            onScrollPxChanged = { sharedDayScrollPx = it },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .pagerCardTransition(dayPagerState, page),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -343,12 +607,20 @@ fun ShiftCalApp(
                                         contentDescription = "Previous",
                                     )
                                 }
-                                Text(
-                                    text = periodTitleText,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                )
+                                AnimatedContent(
+                                    targetState = periodTitleText,
+                                    transitionSpec = {
+                                        fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
+                                    },
+                                    label = "periodTitleTransition",
+                                ) { title ->
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
                                 IconButton(
                                     onClick = { viewModel.nextPeriod() },
                                     modifier = Modifier.size(38.dp),
@@ -489,28 +761,15 @@ fun ShiftCalApp(
     }
 }
 
-private fun Modifier.calendarPeriodSwipe(
-    onSwipeLeftNext: () -> Unit,
-    onSwipeRightPrevious: () -> Unit,
-): Modifier = composed {
-    val currentLeft by rememberUpdatedState(onSwipeLeftNext)
-    val currentRight by rememberUpdatedState(onSwipeRightPrevious)
-    pointerInput(Unit) {
-        val thresholdPx = 64.dp.toPx()
-        var totalDragX = 0f
-        detectHorizontalDragGestures(
-            onDragStart = { totalDragX = 0f },
-            onHorizontalDrag = { _, dragAmount ->
-                totalDragX += dragAmount
-            },
-            onDragCancel = { totalDragX = 0f },
-            onDragEnd = {
-                when {
-                    totalDragX <= -thresholdPx -> currentLeft()
-                    totalDragX >= thresholdPx -> currentRight()
-                }
-                totalDragX = 0f
-            },
-        )
-    }
+private fun Modifier.pagerCardTransition(
+    pagerState: PagerState,
+    page: Int,
+): Modifier = graphicsLayer {
+    val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+        .absoluteValue
+        .coerceIn(0f, 1f)
+    val scale = lerp(0.965f, 1f, 1f - pageOffset)
+    scaleX = scale
+    scaleY = scale
+    alpha = lerp(0.72f, 1f, 1f - pageOffset)
 }

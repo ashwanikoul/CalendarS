@@ -13,6 +13,13 @@ struct MonthGridView: View {
 
     private var isDark: Bool { colorScheme == .dark }
 
+    private var monthHeaderTitle: String {
+        let fmt = DateFormatter()
+        let currentYear = CalendarDay.today.year
+        fmt.dateFormat = (displayedMonth.year == currentYear) ? "MMMM" : "MMM yyyy"
+        return fmt.string(from: CalendarDay(year: displayedMonth.year, month: displayedMonth.month, day: 1).toDate())
+    }
+
     var body: some View {
         let today = CalendarDay.today
         let days = ShiftTimeUtils.monthGridDays(yearMonth: displayedMonth, weekStartDay: weekStartDay)
@@ -21,59 +28,78 @@ struct MonthGridView: View {
         }
         let weekdayLabels = ShiftTimeUtils.orderedWeekdayShortLabels(weekStartDay: weekStartDay)
 
-        VStack(spacing: 0) {
-            // Weekday header strip (iOS-style uppercase)
-            HStack(spacing: 0) {
-                ForEach(weekdayLabels, id: \.self) { label in
-                    let isWeekend = (label == "Sat" || label == "Sun")
-                    Text(label.uppercased())
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.5)
-                        .foregroundStyle(isWeekend ? ShiftPalette.brandPrimary(isDark: isDark) : .secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-            }
-            .padding(.horizontal, 6)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(monthHeaderTitle)
+                .font(.title2.weight(.bold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
 
-            Divider().opacity(0.6)
-
-            // Full-height responsive month grid with subtle iOS row hairlines
-            GeometryReader { geo in
-                let rowPadding: CGFloat = 4
-                let cellHeight = max(62, (geo.size.height - rowPadding * CGFloat(weeks.count)) / CGFloat(max(weeks.count, 1)))
-
-                VStack(spacing: 0) {
-                    ForEach(Array(weeks.enumerated()), id: \.offset) { rowIdx, week in
-                        if rowIdx > 0 {
-                            Divider().opacity(0.4)
-                        }
-                        HStack(spacing: 3) {
-                            ForEach(week, id: \.self) { day in
-                                let isCurrentMonth = (day.year == displayedMonth.year && day.month == displayedMonth.month)
-                                let schedule = schedules[day] ?? DaySchedule(day: day)
-                                MonthDayCell(
-                                    day: day,
-                                    schedule: schedule,
-                                    isCurrentMonth: isCurrentMonth,
-                                    isToday: day == today,
-                                    isSelected: day == selectedDay,
-                                    isPaintMode: isPaintMode,
-                                    isDark: isDark
-                                )
-                                .frame(maxWidth: .infinity)
-                                .frame(height: cellHeight)
-                                .onTapGesture {
-                                    onDayTap(day)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 2)
+            VStack(spacing: 0) {
+                // Weekday header strip (iOS-style uppercase)
+                HStack(spacing: 0) {
+                    ForEach(weekdayLabels, id: \.self) { label in
+                        let isWeekend = (label == "Sat" || label == "Sun")
+                        Text(label.uppercased())
+                            .font(.system(size: 10, weight: .semibold))
+                            .tracking(0.5)
+                            .foregroundStyle(isWeekend ? ShiftPalette.brandPrimary(isDark: isDark) : .secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
                     }
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 6)
+
+                Divider().opacity(0.6)
+
+                // Full-height responsive month grid with subtle iOS row hairlines
+                GeometryReader { geo in
+                    let rowPadding: CGFloat = 4
+                    let cellHeight = max(58, (geo.size.height - rowPadding * CGFloat(weeks.count)) / CGFloat(max(weeks.count, 1)))
+
+                    VStack(spacing: 0) {
+                        ForEach(Array(weeks.enumerated()), id: \.offset) { rowIdx, week in
+                            if rowIdx > 0 {
+                                Divider().opacity(0.4)
+                            }
+                            HStack(spacing: 3) {
+                                ForEach(week, id: \.self) { day in
+                                    let isCurrentMonth = (day.year == displayedMonth.year && day.month == displayedMonth.month)
+                                    let schedule = schedules[day] ?? DaySchedule(day: day)
+                                    MonthDayCell(
+                                        day: day,
+                                        schedule: schedule,
+                                        isCurrentMonth: isCurrentMonth,
+                                        isToday: day == today,
+                                        isSelected: day == selectedDay,
+                                        isPaintMode: isPaintMode,
+                                        isDark: isDark
+                                    )
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: cellHeight)
+                                    .onTapGesture {
+                                        onDayTap(day)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
             }
+            .padding(.bottom, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.secondary.opacity(isDark ? 0.14 : 0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.secondary.opacity(0.22), lineWidth: 0.75)
+            )
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
     }
 }
 

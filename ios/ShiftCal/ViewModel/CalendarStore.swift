@@ -139,6 +139,20 @@ final class CalendarStore: ObservableObject {
         rebuildSchedules()
     }
 
+    func setDisplayedMonth(_ month: YearMonthKey) {
+        guard displayedMonth != month else { return }
+        displayedMonth = month
+        rebuildSchedules()
+    }
+
+    func setSelectedDayFromPager(_ day: CalendarDay) {
+        let month = YearMonthKey(day: day)
+        guard selectedDay != day || displayedMonth != month else { return }
+        selectedDay = day
+        displayedMonth = month
+        rebuildSchedules()
+    }
+
     func jumpToToday() {
         selectedDay = .today
         displayedMonth = .current
@@ -544,8 +558,36 @@ final class CalendarStore: ObservableObject {
         scheduleRemindersAsync()
     }
 
+    private func bufferedDays() -> [CalendarDay] {
+        switch viewMode {
+        case .month:
+            let startGrid = ShiftTimeUtils.monthGridDays(yearMonth: displayedMonth.addingMonths(-2), weekStartDay: preferences.weekStartDay)
+            let endGrid = ShiftTimeUtils.monthGridDays(yearMonth: displayedMonth.addingMonths(2), weekStartDay: preferences.weekStartDay)
+            guard let first = startGrid.first, let last = endGrid.last else { return monthGridDays }
+            return dayRange(from: first, to: last)
+        case .week:
+            let week = weekDays
+            guard let first = week.first, let last = week.last else { return week }
+            return dayRange(from: first.addingDays(-14), to: last.addingDays(14))
+        case .day:
+            return dayRange(from: selectedDay.addingDays(-5), to: selectedDay.addingDays(5))
+        }
+    }
+
+    private func dayRange(from start: CalendarDay, to end: CalendarDay) -> [CalendarDay] {
+        var result: [CalendarDay] = []
+        var cursor = start
+        var safety = 0
+        while cursor <= end && safety < 240 {
+            result.append(cursor)
+            cursor = cursor.addingDays(1)
+            safety += 1
+        }
+        return result
+    }
+
     private func rebuildSchedules() {
-        let days = visibleDays
+        let days = bufferedDays()
         guard let minDay = days.min(), let maxDay = days.max() else {
             schedules = [:]
             return

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -68,20 +69,36 @@ class CalendarViewModel(
     private val isDaySheetOpen = MutableStateFlow(false)
     private val snackbarMessage = MutableStateFlow<String?>(null)
 
-    private val visibleDatesFlow = combine(
+    private data class ScheduleWindowKey(
+        val startDate: LocalDate,
+        val endDate: LocalDate,
+    )
+
+    private val visibleWindowFlow = combine(
         displayedMonth,
         selectedDate,
         viewMode,
         repository.preferences,
     ) { month, selDate, mode, prefs ->
         when (mode) {
-            CalendarViewMode.MONTH -> ShiftTimeUtils.monthGridDates(month, prefs.weekStartDay)
-            CalendarViewMode.WEEK -> ShiftTimeUtils.weekDates(selDate, prefs.weekStartDay)
-            CalendarViewMode.DAY -> listOf(selDate)
+            CalendarViewMode.MONTH -> {
+                val startGrid = ShiftTimeUtils.monthGridDates(month.minusMonths(2), prefs.weekStartDay)
+                val endGrid = ShiftTimeUtils.monthGridDates(month.plusMonths(2), prefs.weekStartDay)
+                ScheduleWindowKey(startGrid.first(), endGrid.last())
+            }
+            CalendarViewMode.WEEK -> {
+                val week = ShiftTimeUtils.weekDates(selDate, prefs.weekStartDay)
+                ScheduleWindowKey(week.first().minusWeeks(2), week.last().plusWeeks(2))
+            }
+            CalendarViewMode.DAY -> {
+                ScheduleWindowKey(selDate.minusDays(5), selDate.plusDays(5))
+            }
         }
-    }
+    }.distinctUntilChanged()
 
-    private val schedulesFlow = visibleDatesFlow.flatMapLatest { dates ->
+    private val schedulesFlow = visibleWindowFlow.flatMapLatest { window ->
+        val count = java.time.temporal.ChronoUnit.DAYS.between(window.startDate, window.endDate).toInt() + 1
+        val dates = List(count.coerceAtLeast(1)) { idx -> window.startDate.plusDays(idx.toLong()) }
         repository.observeSchedulesForDates(dates)
     }
 
@@ -201,6 +218,22 @@ class CalendarViewModel(
                 selectedDate.value = selectedDate.value.plusDays(1)
                 displayedMonth.value = YearMonth.from(selectedDate.value)
             }
+        }
+    }
+
+    fun setDisplayedMonth(month: YearMonth) {
+        if (displayedMonth.value != month) {
+            displayedMonth.value = month
+        }
+    }
+
+    fun setSelectedDateFromPager(date: LocalDate) {
+        if (selectedDate.value != date) {
+            selectedDate.value = date
+        }
+        val ym = YearMonth.from(date)
+        if (displayedMonth.value != ym) {
+            displayedMonth.value = ym
         }
     }
 

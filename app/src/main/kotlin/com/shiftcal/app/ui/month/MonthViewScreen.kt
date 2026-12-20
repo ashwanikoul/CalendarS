@@ -61,6 +61,7 @@ import com.shiftcal.app.ui.theme.ShiftPalette
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -73,77 +74,116 @@ fun MonthGridView(
     isPaintMode: Boolean,
     onDateClick: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
+    showMonthHeader: Boolean = true,
 ) {
     val today = LocalDate.now()
     val dates = ShiftTimeUtils.monthGridDates(displayedMonth, weekStartDay)
     val weeks = dates.chunked(7)
     val orderedWeekDays = ShiftTimeUtils.orderedDaysOfWeek(weekStartDay)
+    val headerTitle = if (displayedMonth.year == today.year) {
+        displayedMonth.format(DateTimeFormatter.ofPattern("MMMM", Locale.getDefault()))
+    } else {
+        displayedMonth.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault()))
+    }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Day of week header strip (iOS-style airy uppercase/short labels)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-        ) {
-            orderedWeekDays.forEach { dow ->
-                val isWeekend = dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY
-                Text(
-                    text = dow.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase(),
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        letterSpacing = 0.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isWeekend) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                        },
-                    ),
-                )
-            }
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        if (showMonthHeader) {
+            Text(
+                text = headerTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
+            )
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-
-        // Full-height responsive month grid with subtle iOS row hairlines
-        Column(
+        // Rounded card container (matches smooth card-to-card month paging)
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 4.dp),
+                .weight(1f),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(
+                width = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            ),
         ) {
-            weeks.forEachIndexed { rowIndex, week ->
-                if (rowIndex > 0) {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
-                    )
-                }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 4.dp),
+            ) {
+                // Day of week header strip (iOS-style airy uppercase labels)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        .padding(horizontal = 6.dp, vertical = 7.dp),
                 ) {
-                    week.forEach { date ->
-                        val isCurrentMonth = YearMonth.from(date) == displayedMonth
-                        val schedule = schedules[date] ?: DaySchedule(date = date)
-                        MonthDayCell(
-                            date = date,
-                            schedule = schedule,
-                            isCurrentMonth = isCurrentMonth,
-                            isToday = date == today,
-                            isSelected = date == selectedDate,
-                            isPaintMode = isPaintMode,
-                            onClick = { onDateClick(date) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
+                    orderedWeekDays.forEach { dow ->
+                        val isWeekend = dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY
+                        Text(
+                            text = dow.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase(),
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                letterSpacing = 0.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isWeekend) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                },
+                            ),
                         )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                // Full-height responsive month grid with subtle iOS row hairlines
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                ) {
+                    weeks.forEachIndexed { rowIndex, week ->
+                        if (rowIndex > 0) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            week.forEach { date ->
+                                val isCurrentMonth = YearMonth.from(date) == displayedMonth
+                                val schedule = schedules[date] ?: DaySchedule(date = date)
+                                MonthDayCell(
+                                    date = date,
+                                    schedule = schedule,
+                                    isCurrentMonth = isCurrentMonth,
+                                    isToday = date == today,
+                                    isSelected = date == selectedDate,
+                                    isPaintMode = isPaintMode,
+                                    onClick = { onDateClick(date) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -164,7 +204,7 @@ private fun MonthDayCell(
 ) {
     val isDark = LocalShiftCalDarkTheme.current
     val shift = schedule.primaryShift
-    val baseSurface = MaterialTheme.colorScheme.background
+    val baseSurface = MaterialTheme.colorScheme.surfaceContainerLow
 
     val cellBg = if (shift != null) {
         ShiftPalette.pastelCellBackground(shift.colorArgb, isDark, baseSurface)
