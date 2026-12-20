@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var dayPageOffset: Int? = 0
     @State private var baseMonthAnchor: YearMonthKey = .current
     @State private var baseDayAnchor: CalendarDay = .today
+    @Namespace private var glassPillNamespace
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -66,31 +67,23 @@ struct ContentView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                // Top Bar: Today's Day & Date Box (tap to jump to Today) + Paint + Settings
+                // Top Bar: Large Borderless Today Day & Date Header + Paint + Settings
                 HStack(spacing: 8) {
                     Button { store.jumpToToday() } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 7) {
                             Text(todayDayLabel)
-                                .font(.subheadline.weight(.bold))
+                                .font(.title3.weight(.bold))
                                 .foregroundStyle(ShiftPalette.brandPrimary(isDark: isDark))
                             Text("·")
-                                .font(.subheadline)
+                                .font(.title3)
                                 .foregroundStyle(.secondary)
                             Text(todayDateLabel)
-                                .font(.subheadline.weight(.semibold))
+                                .font(.title3.weight(.medium))
                                 .foregroundStyle(.primary)
                         }
                         .lineLimit(1)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color.secondary.opacity(isDark ? 0.20 : 0.12))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(Color.secondary.opacity(0.28), lineWidth: 1)
-                        )
+                        .minimumScaleFactor(0.85)
+                        .padding(.vertical, 4)
                     }
                     .buttonStyle(.plain)
 
@@ -112,24 +105,72 @@ struct ContentView: View {
                     }
                     .frame(width: 34, height: 34)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
                 .padding(.bottom, 6)
 
-                // Month | Week | Day Segmented Picker
-                Picker(
-                    "View Mode",
-                    selection: Binding(
-                        get: { store.viewMode },
-                        set: { store.setViewMode($0) }
-                    )
-                ) {
+                // Apple Liquid Glass Capsule View Mode Switcher (Month | Week | Day)
+                HStack(spacing: 0) {
                     ForEach(CalendarViewMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        let isSelected = store.viewMode == mode
+                        Button {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                store.setViewMode(mode)
+                            }
+                        } label: {
+                            Text(mode.rawValue)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background {
+                                    if isSelected {
+                                        Capsule()
+                                            .fill(
+                                                LinearGradient(
+                                                    colors: isDark
+                                                        ? [Color.white.opacity(0.24), Color.white.opacity(0.12)]
+                                                        : [Color.white.opacity(0.96), Color.white.opacity(0.76)],
+                                                    startPoint: .top,
+                                                    endPoint: .bottom
+                                                )
+                                            )
+                                            .overlay(
+                                                Capsule()
+                                                    .strokeBorder(
+                                                        LinearGradient(
+                                                            colors: isDark
+                                                                ? [Color.white.opacity(0.40), Color.white.opacity(0.10)]
+                                                                : [Color.white, Color.black.opacity(0.08)],
+                                                            startPoint: .top,
+                                                            endPoint: .bottom
+                                                        ),
+                                                        lineWidth: 0.85
+                                                    )
+                                            )
+                                            .matchedGeometryEffect(id: "glassModePill", in: glassPillNamespace)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 12)
+                .padding(4)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: isDark
+                                    ? [Color.white.opacity(0.24), Color.white.opacity(0.06)]
+                                    : [Color.white.opacity(0.85), Color.secondary.opacity(0.25)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.85
+                        )
+                )
+                .padding(.horizontal, 14)
                 .padding(.bottom, 6)
 
                 // Blank-start setup banner (hidden while painting)
@@ -301,7 +342,7 @@ struct ContentView: View {
                         }
                         Spacer()
                         Text(periodTitle)
-                            .font(.headline.weight(.bold))
+                            .font(.body.weight(.regular))
                             .lineLimit(1)
                         Spacer()
                         Button { store.nextPeriod() } label: {

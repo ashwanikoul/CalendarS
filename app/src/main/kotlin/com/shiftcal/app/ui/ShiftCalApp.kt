@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -14,20 +15,28 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -58,10 +67,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shiftcal.app.domain.model.CalendarEvent
@@ -78,6 +90,7 @@ import com.shiftcal.app.ui.month.MonthGridView
 import com.shiftcal.app.ui.month.ShiftPaintBar
 import com.shiftcal.app.ui.onboarding.BlankStartSetupBanner
 import com.shiftcal.app.ui.settings.SettingsScreen
+import com.shiftcal.app.ui.theme.LocalShiftCalDarkTheme
 import com.shiftcal.app.ui.theme.ShiftCalTheme
 import com.shiftcal.app.ui.timeline.DayTimelineView
 import com.shiftcal.app.ui.timeline.WeekTimelineView
@@ -169,40 +182,41 @@ fun ShiftCalApp(
                     val todayDateText = today.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))
                     TopAppBar(
                         title = {
-                            Surface(
-                                onClick = { viewModel.jumpToToday() },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
-                                ),
+                            Row(
+                                modifier = Modifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { viewModel.jumpToToday() },
+                                    )
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = todayDayText,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = "·",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = todayDateText,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                    )
-                                }
+                                Text(
+                                    text = todayDayText,
+                                    fontSize = 21.sp,
+                                    lineHeight = 25.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "·",
+                                    fontSize = 21.sp,
+                                    lineHeight = 25.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                )
+                                Text(
+                                    text = todayDateText,
+                                    fontSize = 21.sp,
+                                    lineHeight = 25.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         },
                         actions = {
@@ -224,32 +238,114 @@ fun ShiftCalApp(
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    // iOS-style Segmented View Mode Switcher (Month | Week | Day)
+                    // Apple Liquid Glass Capsule View Mode Switcher (Month | Week | Day)
+                    val isDark = LocalShiftCalDarkTheme.current
                     val modes = CalendarViewMode.entries
-                    Row(
+                    val selectedIndex = modes.indexOf(state.viewMode).coerceAtLeast(0)
+                    val trackBrush = if (isDark) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.11f),
+                                Color.White.copy(alpha = 0.05f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.62f),
+                            ),
+                        )
+                    }
+                    val trackBorder = if (isDark) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.06f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.85f),
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            ),
+                        )
+                    }
+                    val activePillBrush = if (isDark) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.12f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.96f),
+                                Color.White.copy(alpha = 0.76f),
+                            ),
+                        )
+                    }
+                    val activePillBorder = if (isDark) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.40f),
+                                Color.White.copy(alpha = 0.10f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White,
+                                Color.Black.copy(alpha = 0.08f),
+                            ),
+                        )
+                    }
+
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(trackBrush)
+                            .border(width = 0.85.dp, brush = trackBorder, shape = CircleShape)
+                            .padding(4.dp),
                     ) {
-                        modes.forEach { mode ->
-                            val isSelected = state.viewMode == mode
-                            Surface(
-                                color = if (isSelected) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent,
-                                shadowElevation = if (isSelected) 1.dp else 0.dp,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { viewModel.setViewMode(mode) },
-                            ) {
+                        val segmentWidth = maxWidth / modes.size
+                        val pillOffset by animateDpAsState(
+                            targetValue = segmentWidth * selectedIndex,
+                            animationSpec = spring(
+                                dampingRatio = 0.82f,
+                                stiffness = 420f,
+                            ),
+                            label = "glassPillOffset",
+                        )
+
+                        // Sliding frosted Liquid Glass capsule
+                        Box(
+                            modifier = Modifier
+                                .offset(x = pillOffset)
+                                .width(segmentWidth)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(activePillBrush)
+                                .border(width = 0.85.dp, brush = activePillBorder, shape = CircleShape),
+                        )
+
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            modes.forEach { mode ->
+                                val isSelected = state.viewMode == mode
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 7.dp),
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { viewModel.setViewMode(mode) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -263,7 +359,7 @@ fun ShiftCalApp(
                                         color = if (isSelected) {
                                             MaterialTheme.colorScheme.onSurface
                                         } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                                         },
                                     )
                                 }
@@ -617,7 +713,7 @@ fun ShiftCalApp(
                                     Text(
                                         text = title,
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.Normal,
                                         maxLines = 1,
                                     )
                                 }

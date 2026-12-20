@@ -118,11 +118,18 @@ fun MonthGridView(
                     .fillMaxSize()
                     .padding(bottom = 4.dp),
             ) {
-                // Day of week header strip (iOS-style airy uppercase labels)
+                // Darker shaded weekday header strip with bigger crisp font
+                val isDark = LocalShiftCalDarkTheme.current
+                val weekdayHeaderBg = if (isDark) {
+                    Color.Black.copy(alpha = 0.34f)
+                } else {
+                    Color.Black.copy(alpha = 0.075f)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 7.dp),
+                        .background(weekdayHeaderBg)
+                        .padding(horizontal = 6.dp, vertical = 9.dp),
                 ) {
                     orderedWeekDays.forEach { dow ->
                         val isWeekend = dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY
@@ -131,13 +138,13 @@ fun MonthGridView(
                             modifier = Modifier.weight(1f),
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                letterSpacing = 0.5.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                letterSpacing = 0.6.sp,
+                                fontWeight = FontWeight.Bold,
                                 color = if (isWeekend) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.92f)
                                 },
                             ),
                         )

@@ -36,19 +36,20 @@ struct MonthGridView: View {
                 .padding(.top, 2)
 
             VStack(spacing: 0) {
-                // Weekday header strip (iOS-style uppercase)
+                // Darker shaded weekday header strip with bigger crisp font
                 HStack(spacing: 0) {
                     ForEach(weekdayLabels, id: \.self) { label in
                         let isWeekend = (label == "Sat" || label == "Sun")
                         Text(label.uppercased())
-                            .font(.system(size: 10, weight: .semibold))
-                            .tracking(0.5)
+                            .font(.system(size: 12, weight: .bold))
+                            .tracking(0.6)
                             .foregroundStyle(isWeekend ? ShiftPalette.brandPrimary(isDark: isDark) : .secondary)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 9)
                     }
                 }
                 .padding(.horizontal, 6)
+                .background(Color.black.opacity(isDark ? 0.34 : 0.075))
 
                 Divider().opacity(0.6)
 
@@ -93,6 +94,7 @@ struct MonthGridView: View {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .fill(Color.secondary.opacity(isDark ? 0.14 : 0.06))
             )
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(Color.secondary.opacity(0.22), lineWidth: 0.75)
