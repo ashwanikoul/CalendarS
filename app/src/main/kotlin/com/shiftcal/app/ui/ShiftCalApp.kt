@@ -718,6 +718,7 @@ fun ShiftCalApp(
                                     Text(
                                         text = title,
                                         style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = 16.sp,
                                             letterSpacing = (-0.25).sp,
                                         ),

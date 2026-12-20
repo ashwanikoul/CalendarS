@@ -344,7 +344,7 @@ struct ContentView: View {
                         }
                         Spacer()
                         Text(periodTitle)
-                            .font(.system(size: 16, weight: .regular))
+                            .font(.custom("JetBrainsMono-Regular", size: 16))
                             .tracking(-0.25)
                             .foregroundStyle(.primary.opacity(0.9))
                             .lineLimit(1)
