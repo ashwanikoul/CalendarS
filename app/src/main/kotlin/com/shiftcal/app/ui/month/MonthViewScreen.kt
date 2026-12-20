@@ -56,6 +56,7 @@ import com.shiftcal.app.domain.model.PaintBrush
 import com.shiftcal.app.domain.model.SecondaryTag
 import com.shiftcal.app.domain.model.ShiftPreset
 import com.shiftcal.app.domain.model.ShiftTimeUtils
+import com.shiftcal.app.ui.theme.JetBrainsMonoFontFamily
 import com.shiftcal.app.ui.theme.LocalShiftCalDarkTheme
 import com.shiftcal.app.ui.theme.ShiftPalette
 import java.time.DayOfWeek
@@ -95,6 +96,7 @@ fun MonthGridView(
             Text(
                 text = headerTitle,
                 style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 22.sp,
                     lineHeight = 26.sp,
                     letterSpacing = (-0.35).sp,

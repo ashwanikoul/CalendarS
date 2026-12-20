@@ -2,12 +2,21 @@ package com.shiftcal.app.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.shiftcal.app.R
 
 // Unified, Apple-inspired crisp sans-serif typography scale with cohesive tracking
 private val AppFontFamily = FontFamily.Default
+
+val JetBrainsMonoFontFamily =
+    FontFamily(
+        Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+        Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
+        Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
+    )
 
 val Typography =
     Typography(

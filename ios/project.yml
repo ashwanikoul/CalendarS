@@ -30,11 +30,15 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        UIAppFonts:
+          - JetBrainsMono-Regular.ttf
+          - JetBrainsMono-Medium.ttf
+          - JetBrainsMono-SemiBold.ttf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ashwanikoul.calendars
-        MARKETING_VERSION: "1.11"
-        CURRENT_PROJECT_VERSION: "13"
+        MARKETING_VERSION: "1.12"
+        CURRENT_PROJECT_VERSION: "14"
         SWIFT_VERSION: "5.9"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
@@ -64,8 +68,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ashwanikoul.calendars.widgets
-        MARKETING_VERSION: "1.11"
-        CURRENT_PROJECT_VERSION: "13"
+        MARKETING_VERSION: "1.12"
+        CURRENT_PROJECT_VERSION: "14"
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic

@@ -90,6 +90,7 @@ import com.shiftcal.app.ui.month.MonthGridView
 import com.shiftcal.app.ui.month.ShiftPaintBar
 import com.shiftcal.app.ui.onboarding.BlankStartSetupBanner
 import com.shiftcal.app.ui.settings.SettingsScreen
+import com.shiftcal.app.ui.theme.JetBrainsMonoFontFamily
 import com.shiftcal.app.ui.theme.LocalShiftCalDarkTheme
 import com.shiftcal.app.ui.theme.ShiftCalTheme
 import com.shiftcal.app.ui.timeline.DayTimelineView
@@ -183,6 +184,7 @@ fun ShiftCalApp(
                     TopAppBar(
                         title = {
                             val headerBase = MaterialTheme.typography.titleLarge.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 22.sp,
                                 lineHeight = 26.sp,
                                 letterSpacing = (-0.35).sp,
