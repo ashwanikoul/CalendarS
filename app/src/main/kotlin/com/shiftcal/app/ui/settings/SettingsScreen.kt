@@ -19,9 +19,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -30,7 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -40,18 +47,28 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.shiftcal.app.domain.model.AppPreferences
-import com.shiftcal.app.domain.model.DeviceCalendar
+import com.shiftcal.app.domain.model.NasConnectionState
+import com.shiftcal.app.domain.model.NasSyncStatus
 import com.shiftcal.app.domain.model.SecondaryTag
 import com.shiftcal.app.domain.model.ShiftPreset
 import com.shiftcal.app.domain.model.ThemeMode
 import com.shiftcal.app.ui.theme.ShiftPalette
 import java.time.DayOfWeek
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,8 +76,7 @@ fun SettingsScreen(
     preferences: AppPreferences,
     presets: List<ShiftPreset>,
     secondaryTags: List<SecondaryTag>,
-    deviceCalendars: List<DeviceCalendar>,
-    hasCalendarPermission: Boolean,
+    nasSyncStatus: NasSyncStatus,
     onBack: () -> Unit,
     onAddPreset: () -> Unit,
     onEditPreset: (ShiftPreset) -> Unit,
@@ -68,13 +84,16 @@ fun SettingsScreen(
     onAddSecondaryTag: () -> Unit,
     onDeleteSecondaryTag: (SecondaryTag) -> Unit,
     onWeekStartDayChange: (DayOfWeek) -> Unit,
-    onToggleCalendarVisibility: (Long) -> Unit,
-    onTargetSyncCalendarChange: (Long?) -> Unit,
-    onAutoMatchToggle: (Boolean) -> Unit,
+    onPairWithNas: (serverUrl: String, passphrase: String) -> Unit,
+    onSyncNasNow: () -> Unit,
+    onDisconnectNas: () -> Unit,
+    onNasAutoSyncToggle: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onDynamicColorToggle: (Boolean) -> Unit,
-    onRequestCalendarPermission: () -> Unit,
 ) {
+    var serverUrlInput by remember(preferences.nasServerUrl) { mutableStateOf(preferences.nasServerUrl) }
+    var passphraseInput by remember { mutableStateOf("") }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -95,7 +114,189 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // 1. Shift Presets
+            // 1. Self-Hosted NAS Sync (100% Private, Offline-First)
+            Text("Self-Hosted NAS Sync", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // Status header
+                    val (statusIcon, statusColor, statusLabel) = when (nasSyncStatus.state) {
+                        NasConnectionState.SYNCED -> Triple(
+                            Icons.Default.CloudDone,
+                            MaterialTheme.colorScheme.primary,
+                            if (preferences.nasServerName.isNotBlank()) "Synced · ${preferences.nasServerName}" else "Synced with NAS",
+                        )
+                        NasConnectionState.SYNCING -> Triple(
+                            Icons.Default.CloudSync,
+                            MaterialTheme.colorScheme.primary,
+                            "Syncing with NAS…",
+                        )
+                        NasConnectionState.OFFLINE -> Triple(
+                            Icons.Default.CloudOff,
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (nasSyncStatus.pendingChanges > 0) {
+                                "Offline · ${nasSyncStatus.pendingChanges} pending"
+                            } else {
+                                "Offline · up to date locally"
+                            },
+                        )
+                        NasConnectionState.AUTH_ERROR -> Triple(
+                            Icons.Default.ErrorOutline,
+                            MaterialTheme.colorScheme.error,
+                            nasSyncStatus.message.ifBlank { "Auth error — re-pair with passphrase" },
+                        )
+                        NasConnectionState.NOT_CONFIGURED -> Triple(
+                            Icons.Default.CloudOff,
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                            "Offline only (no NAS connected)",
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (nasSyncStatus.state == NasConnectionState.SYNCING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = statusIcon,
+                                contentDescription = null,
+                                tint = statusColor,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusColor,
+                            )
+                            if (preferences.isNasConfigured) {
+                                val lastSyncedText = if (preferences.nasLastSyncAt > 0L) {
+                                    val fmt = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.getDefault())
+                                    val formatted = Instant.ofEpochMilli(preferences.nasLastSyncAt)
+                                        .atZone(ZoneId.systemDefault())
+                                        .format(fmt)
+                                    "Last synced $formatted · ${preferences.nasServerUrl}"
+                                } else {
+                                    preferences.nasServerUrl
+                                }
+                                Text(
+                                    text = lastSyncedText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                Text(
+                                    text = "All shifts and events save locally on your phone. Pair with your CalendarS Docker container on your NAS to sync over local Wi-Fi or Tailscale.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    if (preferences.isNasConfigured && nasSyncStatus.state != NasConnectionState.AUTH_ERROR) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = onSyncNasNow,
+                                enabled = nasSyncStatus.state != NasConnectionState.SYNCING,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Sync Now")
+                            }
+                            OutlinedButton(onClick = onDisconnectNas) {
+                                Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Disconnect")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-sync on local network", fontWeight = FontWeight.Medium)
+                                Text(
+                                    "Automatically pushes edits when your NAS is reachable and works silently offline when away.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = preferences.nasAutoSync,
+                                onCheckedChange = onNasAutoSyncToggle,
+                            )
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = serverUrlInput,
+                            onValueChange = { serverUrlInput = it },
+                            label = { Text("NAS Server URL") },
+                            placeholder = { Text("http://192.168.1.50:8787") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = passphraseInput,
+                            onValueChange = { passphraseInput = it },
+                            label = { Text("Passphrase") },
+                            placeholder = { Text("CALENDARS_PASSPHRASE from Docker") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    onPairWithNas(serverUrlInput, passphraseInput)
+                                    passphraseInput = ""
+                                },
+                                enabled = serverUrlInput.isNotBlank() &&
+                                    passphraseInput.isNotBlank() &&
+                                    nasSyncStatus.state != NasConnectionState.SYNCING,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Connect & Sync")
+                            }
+                            if (preferences.isNasConfigured) {
+                                OutlinedButton(onClick = onDisconnectNas) {
+                                    Text("Disconnect")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 2. Shift Presets
             SectionHeader(title = "Shift Presets", actionLabel = "Add", onAction = onAddPreset)
             if (presets.isEmpty()) {
                 Surface(
@@ -146,7 +347,6 @@ fun SettingsScreen(
                                     Text(
                                         text = buildString {
                                             append(preset.formattedTimeRange)
-                                            if (preset.syncToCalendar) append(" · Syncs")
                                             if (preset.reminderEnabled) append(" · Alert ${preset.reminderMinutesBefore}m")
                                         },
                                         style = MaterialTheme.typography.bodySmall,
@@ -167,7 +367,7 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
-            // 2. Secondary Tags
+            // 3. Secondary Tags
             SectionHeader(title = "Secondary Tags", actionLabel = "Add Tag", onAction = onAddSecondaryTag)
             if (secondaryTags.isEmpty()) {
                 Text(
@@ -193,143 +393,6 @@ fun SettingsScreen(
                             Text("${tag.shortCode} · ${tag.name}", modifier = Modifier.weight(1f))
                             IconButton(onClick = { onDeleteSecondaryTag(tag) }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Delete tag", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider()
-
-            // 3. Google Calendar Sync (Android Calendar Provider)
-            Text("Google Calendar Sync", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (!hasCalendarPermission) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("Calendar permission not granted", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Grant permission to sync two-way with every Google Calendar account on your phone.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedButton(onClick = onRequestCalendarPermission) {
-                            Text("Grant Calendar Permission")
-                        }
-                    }
-                }
-            } else {
-                // Auto-match toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Auto-match shift events", fontWeight = FontWeight.Medium)
-                        Text(
-                            "Automatically color days when a Google Calendar event title matches one of your shift presets.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Switch(
-                        checked = preferences.autoMatchCalendarEvents,
-                        onCheckedChange = onAutoMatchToggle,
-                    )
-                }
-
-                // Target calendar picker for writing shifts
-                val writable = deviceCalendars.filter { it.canWrite }
-                if (writable.isNotEmpty()) {
-                    Text(
-                        text = "Target Google Calendar for Stamped Shifts",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    val selectedTargetId = preferences.targetSyncCalendarId
-                        ?: writable.firstOrNull { it.isPrimary }?.id
-                        ?: writable.first().id
-
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        writable.forEach { cal ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onTargetSyncCalendarChange(cal.id) }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = cal.id == selectedTargetId,
-                                    onClick = { onTargetSyncCalendarChange(cal.id) },
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(ShiftPalette.colorFromArgb(cal.colorArgb)),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(cal.displayName, style = MaterialTheme.typography.bodyMedium)
-                                    if (cal.accountName.isNotBlank()) {
-                                        Text(
-                                            cal.accountName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Visible calendars list
-                if (deviceCalendars.isNotEmpty()) {
-                    Text(
-                        text = "Visible Calendars",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        deviceCalendars.forEach { cal ->
-                            val isVisible = preferences.visibleCalendarIds == null || cal.id in preferences.visibleCalendarIds
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onToggleCalendarVisibility(cal.id) }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = isVisible,
-                                    onCheckedChange = { onToggleCalendarVisibility(cal.id) },
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(ShiftPalette.colorFromArgb(cal.colorArgb)),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(cal.displayName, style = MaterialTheme.typography.bodyMedium)
-                                    if (cal.accountName.isNotBlank()) {
-                                        Text(
-                                            cal.accountName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
                             }
                         }
                     }

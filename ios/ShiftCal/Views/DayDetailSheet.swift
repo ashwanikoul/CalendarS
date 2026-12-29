@@ -5,7 +5,6 @@ struct DayDetailSheet: View {
     let schedule: DaySchedule
     let presets: [ShiftPreset]
     let secondaryTags: [SecondaryTag]
-    let hasCalendarAccess: Bool
     let onAssignPreset: (ShiftPreset) -> Void
     let onOpenCustomShift: () -> Void
     let onClearShift: () -> Void
@@ -16,7 +15,6 @@ struct DayDetailSheet: View {
     let onAddEvent: () -> Void
     let onEditEvent: (CalendarEventItem) -> Void
     let onDeleteEvent: (CalendarEventItem) -> Void
-    let onRequestCalendarAccess: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     private var isDark: Bool { colorScheme == .dark }
@@ -226,21 +224,7 @@ struct DayDetailSheet: View {
                     Text("Events (\(schedule.events.count))")
                         .font(.headline)
 
-                    if !hasCalendarAccess {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Connect Google Calendar")
-                                .font(.subheadline.weight(.bold))
-                            Text("Grant Calendar access to sync all Google Calendars added in iPhone Settings.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Button("Grant Calendar Access", action: onRequestCalendarAccess)
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.12)))
-                    } else if schedule.events.isEmpty {
+                    if schedule.events.isEmpty {
                         Text("No events scheduled for this day.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)

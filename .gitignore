@@ -18,3 +18,7 @@ ios/ShiftCal.xcodeproj/
 ios/CalendarS.xcodeproj/
 ios/DerivedData/
 ios_gen_icon.swift
+server/data/
+server/.env
+__pycache__/
+*.pyc

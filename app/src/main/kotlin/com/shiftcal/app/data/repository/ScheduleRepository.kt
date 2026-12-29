@@ -1,60 +1,55 @@
 package com.shiftcal.app.data.repository
 
-import com.shiftcal.app.data.calendar.CalendarProviderDataSource
+import com.shiftcal.app.data.local.LocalEventEntity
 import com.shiftcal.app.data.local.PreferencesRepository
 import com.shiftcal.app.data.local.SecondaryTagEntity
 import com.shiftcal.app.data.local.ShiftAssignmentEntity
 import com.shiftcal.app.data.local.ShiftCalDao
 import com.shiftcal.app.data.local.ShiftPresetEntity
+import com.shiftcal.app.data.nas.NasAssignmentDto
+import com.shiftcal.app.data.nas.NasAuthException
+import com.shiftcal.app.data.nas.NasEventDto
+import com.shiftcal.app.data.nas.NasPresetDto
+import com.shiftcal.app.data.nas.NasSecondaryTagDto
+import com.shiftcal.app.data.nas.NasSyncClient
+import com.shiftcal.app.data.nas.NasSyncRequest
 import com.shiftcal.app.domain.model.AppPreferences
-import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.DaySchedule
-import com.shiftcal.app.domain.model.DeviceCalendar
+import com.shiftcal.app.domain.model.NasConnectionState
+import com.shiftcal.app.domain.model.NasSyncStatus
 import com.shiftcal.app.domain.model.PaintUndoEntry
 import com.shiftcal.app.domain.model.SecondaryTag
 import com.shiftcal.app.domain.model.ShiftAssignment
 import com.shiftcal.app.domain.model.ShiftPreset
 import com.shiftcal.app.domain.model.ShiftScheduleMerger
-import com.shiftcal.app.domain.model.ShiftTimeUtils
 import com.shiftcal.app.domain.model.ThemeMode
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
 
 class ScheduleRepository(
     private val dao: ShiftCalDao,
     private val preferencesRepository: PreferencesRepository,
-    private val calendarProvider: CalendarProviderDataSource,
+    private val nasClient: NasSyncClient = NasSyncClient(),
     private val onScheduleMutated: suspend () -> Unit = {},
 ) {
-    private val manualRefreshTick = MutableStateFlow(0L)
-    private val permissionRefreshTick = MutableStateFlow(0L)
+    private val syncMutex = Mutex()
+    private val _nasSyncStatus = MutableStateFlow(NasSyncStatus())
+    val nasSyncStatus: StateFlow<NasSyncStatus> = _nasSyncStatus.asStateFlow()
 
     val presets: Flow<List<ShiftPreset>> = dao.observePresets().map { list -> list.map { it.toDomain() } }
     val secondaryTags: Flow<List<SecondaryTag>> = dao.observeSecondaryTags().map { list -> list.map { it.toDomain() } }
     val preferences: Flow<AppPreferences> = preferencesRepository.preferences
 
-    fun hasCalendarReadPermission(): Boolean = calendarProvider.hasReadPermission()
-    fun hasCalendarWritePermission(): Boolean = calendarProvider.hasWritePermission()
-
-    fun triggerRefresh() {
-        manualRefreshTick.value += 1L
-    }
-
-    fun onPermissionsChanged() {
-        permissionRefreshTick.value += 1L
-        manualRefreshTick.value += 1L
-    }
-
-    suspend fun getDeviceCalendars(): List<DeviceCalendar> = calendarProvider.getDeviceCalendars()
-
-    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeSchedulesForDates(dates: List<LocalDate>): Flow<Map<LocalDate, DaySchedule>> {
         if (dates.isEmpty()) return MutableStateFlow(emptyMap())
         val minDate = dates.min().minusDays(1)
@@ -66,32 +61,20 @@ class ScheduleRepository(
         val assignmentsFlow = dao.observeAssignmentsInRange(minDate.toEpochDay(), maxDate.toEpochDay())
             .map { entities -> entities.map { it.toDomain() } }
 
-        val liveCalendarObserver = permissionRefreshTick.flatMapLatest {
-            calendarProvider.observeCalendarChanges()
-        }
-
-        val calendarTrigger = combine(
-            liveCalendarObserver,
-            manualRefreshTick,
-        ) { _, tick -> tick }
+        val eventsFlow = dao.observeEventsInRange(startMillis, endMillis)
+            .map { entities -> entities.map { it.toCalendarEvent() } }
 
         return combine(
             presets,
             assignmentsFlow,
-            preferences,
-            calendarTrigger,
-        ) { presetList, assignmentList, prefs, _ ->
-            val providerEvents = calendarProvider.getEventsInRange(
-                startMillis = startMillis,
-                endMillis = endMillis,
-                visibleCalendarIds = prefs.visibleCalendarIds,
-            )
+            eventsFlow,
+        ) { presetList, assignmentList, localEvents ->
             ShiftScheduleMerger.buildSchedules(
                 dates = dates,
                 presets = presetList,
                 assignments = assignmentList,
-                calendarEvents = providerEvents,
-                autoMatchEnabled = prefs.autoMatchCalendarEvents,
+                calendarEvents = localEvents,
+                autoMatchEnabled = false,
                 zoneId = zoneId,
             )
         }
@@ -107,76 +90,70 @@ class ScheduleRepository(
 
         val presetList = dao.getAllPresets().map { it.toDomain() }
         val assignmentList = dao.getAssignmentsInRange(minDate.toEpochDay(), maxDate.toEpochDay()).map { it.toDomain() }
-        val prefs = preferencesRepository.currentPreferences()
-        val providerEvents = calendarProvider.getEventsInRange(
-            startMillis = startMillis,
-            endMillis = endMillis,
-            visibleCalendarIds = prefs.visibleCalendarIds,
-        )
+        val localEvents = dao.getEventsInRange(startMillis, endMillis).map { it.toCalendarEvent() }
         return ShiftScheduleMerger.buildSchedules(
             dates = dates,
             presets = presetList,
             assignments = assignmentList,
-            calendarEvents = providerEvents,
-            autoMatchEnabled = prefs.autoMatchCalendarEvents,
+            calendarEvents = localEvents,
+            autoMatchEnabled = false,
             zoneId = zoneId,
         )
     }
 
+    // -------------------------------------------------------------------------
+    // Shift Presets & Secondary Tags (Offline-first Room writes)
+    // -------------------------------------------------------------------------
+
     suspend fun savePreset(preset: ShiftPreset): Long {
-        val id = dao.upsertPreset(ShiftPresetEntity.fromDomain(preset))
+        val existing = if (preset.id != 0L) dao.getPresetById(preset.id) else null
+        val entity = ShiftPresetEntity.fromDomain(
+            preset = preset,
+            syncId = existing?.syncId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+            updatedAt = System.currentTimeMillis(),
+            deleted = false,
+        )
+        val id = dao.upsertPreset(entity)
+        refreshPendingCount()
         onScheduleMutated()
         return id
     }
 
     suspend fun deletePreset(presetId: Long) {
-        dao.detachPresetFromAssignments(presetId)
-        dao.deletePreset(presetId)
+        val now = System.currentTimeMillis()
+        dao.detachPresetFromAssignments(presetId, now)
+        dao.softDeletePreset(presetId, now)
+        refreshPendingCount()
         onScheduleMutated()
     }
 
     suspend fun saveSecondaryTag(tag: SecondaryTag): Long {
-        return dao.upsertSecondaryTag(SecondaryTagEntity.fromDomain(tag))
+        val existing = if (tag.id != 0L) dao.getSecondaryTagById(tag.id) else null
+        val entity = SecondaryTagEntity.fromDomain(
+            tag = tag,
+            syncId = existing?.syncId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+            updatedAt = System.currentTimeMillis(),
+            deleted = false,
+        )
+        val id = dao.upsertSecondaryTag(entity)
+        refreshPendingCount()
+        onScheduleMutated()
+        return id
     }
 
     suspend fun deleteSecondaryTag(tag: SecondaryTag) {
-        dao.deleteSecondaryTag(SecondaryTagEntity.fromDomain(tag))
+        dao.softDeleteSecondaryTag(tag.id, System.currentTimeMillis())
+        refreshPendingCount()
+        onScheduleMutated()
     }
 
-    /**
-     * Stamps a saved [ShiftPreset] onto [date], optionally syncing two-way with Google Calendar.
-     * Preserves any existing secondary tag and notes on that date.
-     * Returns a [PaintUndoEntry] so Paint Mode can undo in one tap.
-     */
+    // -------------------------------------------------------------------------
+    // Shift Assignments (Offline-first Room writes + Undo support)
+    // -------------------------------------------------------------------------
+
     suspend fun assignPresetToDate(date: LocalDate, preset: ShiftPreset): PaintUndoEntry {
-        val previous = dao.getAssignmentForDate(date.toEpochDay())?.toDomain()
-        val targetCalendarId = resolveTargetSyncCalendarId()
-
-        val syncedEventId: Long? = if (preset.syncToCalendar && targetCalendarId != null) {
-            val (startMillis, endMillis) = ShiftTimeUtils.shiftInstantRange(
-                date = date,
-                startMinute = preset.startMinute,
-                endMinute = preset.endMinute,
-                isAllDay = preset.isAllDay,
-                isOvernight = preset.isOvernight,
-            )
-            calendarProvider.upsertEvent(
-                existingEventId = previous?.providerEventId,
-                calendarId = targetCalendarId,
-                title = preset.name,
-                description = buildShiftDescription(preset.shortCode, previous?.secondaryTagName, previous?.notes.orEmpty()),
-                location = "",
-                startMillis = startMillis,
-                endMillis = endMillis,
-                isAllDay = preset.isAllDay,
-                reminderMinutes = if (preset.reminderEnabled) preset.reminderMinutesBefore else null,
-            )
-        } else {
-            // If preset has sync turned off, remove any previously synced shift event for this date
-            previous?.providerEventId?.let { calendarProvider.deleteEvent(it) }
-            null
-        }
-
+        val previous = dao.getActiveAssignmentForDate(date.toEpochDay())?.toDomain()
+        val presetEntity = dao.getPresetById(preset.id)
         val updated = ShiftAssignment(
             date = date,
             presetId = preset.id,
@@ -184,12 +161,19 @@ class ScheduleRepository(
             secondaryTagCode = previous?.secondaryTagCode,
             secondaryTagColorArgb = previous?.secondaryTagColorArgb,
             notes = previous?.notes.orEmpty(),
-            providerEventId = syncedEventId,
+            providerEventId = null,
             reminderEnabled = preset.reminderEnabled,
             reminderMinutesBefore = preset.reminderMinutesBefore,
         )
-        dao.upsertAssignment(ShiftAssignmentEntity.fromDomain(updated))
-        triggerRefresh()
+        dao.upsertAssignment(
+            ShiftAssignmentEntity.fromDomain(
+                assignment = updated,
+                presetSyncId = presetEntity?.syncId,
+                updatedAt = System.currentTimeMillis(),
+                deleted = false,
+            ),
+        )
+        refreshPendingCount()
         onScheduleMutated()
         return PaintUndoEntry(date = date, previousAssignment = previous)
     }
@@ -203,43 +187,19 @@ class ScheduleRepository(
         endMinute: Int,
         isAllDay: Boolean,
         isOvernight: Boolean,
-        notes: String,
-        syncToCalendar: Boolean,
-        reminderEnabled: Boolean,
-        reminderMinutesBefore: Int,
+        notes: String = "",
+        reminderEnabled: Boolean = false,
+        reminderMinutesBefore: Int = 60,
     ): PaintUndoEntry {
-        val previous = dao.getAssignmentForDate(date.toEpochDay())?.toDomain()
-        val targetCalendarId = resolveTargetSyncCalendarId()
-
-        val syncedEventId = if (syncToCalendar && targetCalendarId != null) {
-            val (startMillis, endMillis) = ShiftTimeUtils.shiftInstantRange(
-                date = date,
-                startMinute = startMinute,
-                endMinute = endMinute,
-                isAllDay = isAllDay,
-                isOvernight = isOvernight,
-            )
-            calendarProvider.upsertEvent(
-                existingEventId = previous?.providerEventId,
-                calendarId = targetCalendarId,
-                title = name.trim(),
-                description = buildShiftDescription(shortCode, previous?.secondaryTagName, notes),
-                location = "",
-                startMillis = startMillis,
-                endMillis = endMillis,
-                isAllDay = isAllDay,
-                reminderMinutes = if (reminderEnabled) reminderMinutesBefore else null,
-            )
-        } else {
-            previous?.providerEventId?.let { calendarProvider.deleteEvent(it) }
-            null
-        }
+        val previous = dao.getActiveAssignmentForDate(date.toEpochDay())?.toDomain()
+        val cleanName = name.trim()
+        val cleanCode = shortCode.trim().take(4).uppercase().ifBlank { cleanName.take(3).uppercase() }
 
         val updated = ShiftAssignment(
             date = date,
             presetId = null,
-            customName = name.trim(),
-            customShortCode = shortCode.trim().take(4).uppercase().ifBlank { name.trim().take(3).uppercase() },
+            customName = cleanName,
+            customShortCode = cleanCode,
             customColorArgb = colorArgb,
             customStartMinute = startMinute,
             customEndMinute = endMinute,
@@ -249,12 +209,19 @@ class ScheduleRepository(
             secondaryTagCode = previous?.secondaryTagCode,
             secondaryTagColorArgb = previous?.secondaryTagColorArgb,
             notes = notes,
-            providerEventId = syncedEventId,
+            providerEventId = null,
             reminderEnabled = reminderEnabled,
             reminderMinutesBefore = reminderMinutesBefore,
         )
-        dao.upsertAssignment(ShiftAssignmentEntity.fromDomain(updated))
-        triggerRefresh()
+        dao.upsertAssignment(
+            ShiftAssignmentEntity.fromDomain(
+                assignment = updated,
+                presetSyncId = null,
+                updatedAt = System.currentTimeMillis(),
+                deleted = false,
+            ),
+        )
+        refreshPendingCount()
         onScheduleMutated()
         return PaintUndoEntry(date = date, previousAssignment = previous)
     }
@@ -265,221 +232,486 @@ class ScheduleRepository(
         shortCode: String,
         colorArgb: Long,
     ): PaintUndoEntry {
-        val previous = dao.getAssignmentForDate(date.toEpochDay())?.toDomain()
+        val existingEntity = dao.getActiveAssignmentForDate(date.toEpochDay())
+        val previous = existingEntity?.toDomain()
         val updated = (previous ?: ShiftAssignment(date = date)).copy(
             secondaryTagName = tagName.trim(),
             secondaryTagCode = shortCode.trim().take(3).uppercase(),
             secondaryTagColorArgb = colorArgb,
         )
-        dao.upsertAssignment(ShiftAssignmentEntity.fromDomain(updated))
-        triggerRefresh()
+        dao.upsertAssignment(
+            ShiftAssignmentEntity.fromDomain(
+                assignment = updated,
+                presetSyncId = existingEntity?.presetSyncId,
+                updatedAt = System.currentTimeMillis(),
+                deleted = false,
+            ),
+        )
+        refreshPendingCount()
         onScheduleMutated()
         return PaintUndoEntry(date = date, previousAssignment = previous)
     }
 
     suspend fun clearSecondaryTagOnDate(date: LocalDate): PaintUndoEntry {
-        val previous = dao.getAssignmentForDate(date.toEpochDay())?.toDomain()
-        if (previous == null) return PaintUndoEntry(date, null)
-
-        val cleared = previous.copy(
+        val existingEntity = dao.getActiveAssignmentForDate(date.toEpochDay())
+            ?: return PaintUndoEntry(date = date, previousAssignment = null)
+        val previous = existingEntity.toDomain()
+        val updated = previous.copy(
             secondaryTagName = null,
             secondaryTagCode = null,
             secondaryTagColorArgb = null,
         )
-        if (!cleared.hasPrimaryShift && cleared.notes.isBlank()) {
-            dao.deleteAssignmentForDate(date.toEpochDay())
+        if (!updated.hasPrimaryShift && updated.notes.isBlank()) {
+            dao.softDeleteAssignmentForDate(date.toEpochDay(), System.currentTimeMillis())
         } else {
-            dao.upsertAssignment(ShiftAssignmentEntity.fromDomain(cleared))
+            dao.upsertAssignment(
+                ShiftAssignmentEntity.fromDomain(
+                    assignment = updated,
+                    presetSyncId = existingEntity.presetSyncId,
+                    updatedAt = System.currentTimeMillis(),
+                    deleted = false,
+                ),
+            )
         }
-        triggerRefresh()
+        refreshPendingCount()
         onScheduleMutated()
         return PaintUndoEntry(date = date, previousAssignment = previous)
     }
 
-    suspend fun updateNotesForDate(date: LocalDate, notes: String) {
-        val previous = dao.getAssignmentForDate(date.toEpochDay())?.toDomain()
-        val updated = (previous ?: ShiftAssignment(date = date)).copy(notes = notes)
-        dao.upsertAssignment(ShiftAssignmentEntity.fromDomain(updated))
-        triggerRefresh()
-    }
-
-    suspend fun clearShiftOnDate(date: LocalDate, autoMatchedProviderEventId: Long? = null): PaintUndoEntry {
-        val previous = dao.getAssignmentForDate(date.toEpochDay())?.toDomain()
-        val providerIdToDelete = previous?.providerEventId ?: autoMatchedProviderEventId
-        providerIdToDelete?.let { calendarProvider.deleteEvent(it) }
-
+    suspend fun clearShiftOnDate(date: LocalDate): PaintUndoEntry {
+        val existingEntity = dao.getActiveAssignmentForDate(date.toEpochDay())
+        val previous = existingEntity?.toDomain()
         if (previous != null && previous.hasSecondaryTag) {
-            val remaining = previous.copy(
-                presetId = null,
-                customName = null,
-                customShortCode = null,
-                customColorArgb = null,
-                customStartMinute = null,
-                customEndMinute = null,
-                customIsAllDay = false,
-                customIsOvernight = false,
-                providerEventId = null,
-                reminderEnabled = null,
-                reminderMinutesBefore = null,
+            val keepTagOnly = ShiftAssignment(
+                date = date,
+                secondaryTagName = previous.secondaryTagName,
+                secondaryTagCode = previous.secondaryTagCode,
+                secondaryTagColorArgb = previous.secondaryTagColorArgb,
+                notes = previous.notes,
             )
-            dao.upsertAssignment(ShiftAssignmentEntity.fromDomain(remaining))
+            dao.upsertAssignment(
+                ShiftAssignmentEntity.fromDomain(
+                    assignment = keepTagOnly,
+                    presetSyncId = null,
+                    updatedAt = System.currentTimeMillis(),
+                    deleted = false,
+                ),
+            )
         } else {
-            dao.deleteAssignmentForDate(date.toEpochDay())
+            dao.softDeleteAssignmentForDate(date.toEpochDay(), System.currentTimeMillis())
         }
-        triggerRefresh()
+        refreshPendingCount()
         onScheduleMutated()
         return PaintUndoEntry(date = date, previousAssignment = previous)
     }
 
     suspend fun restoreUndoEntry(entry: PaintUndoEntry) {
-        val current = dao.getAssignmentForDate(entry.date.toEpochDay())?.toDomain()
         val prev = entry.previousAssignment
-
         if (prev == null) {
-            current?.providerEventId?.let { calendarProvider.deleteEvent(it) }
-            dao.deleteAssignmentForDate(entry.date.toEpochDay())
+            dao.softDeleteAssignmentForDate(entry.date.toEpochDay(), System.currentTimeMillis())
         } else {
-            val targetCalId = resolveTargetSyncCalendarId()
-            var eventId: Long? = null
-            if (prev.presetId != null) {
-                val preset = dao.getPresetById(prev.presetId)?.toDomain()
-                if (preset != null && preset.syncToCalendar && targetCalId != null) {
-                    val (startMillis, endMillis) = ShiftTimeUtils.shiftInstantRange(
-                        date = prev.date,
-                        startMinute = preset.startMinute,
-                        endMinute = preset.endMinute,
-                        isAllDay = preset.isAllDay,
-                        isOvernight = preset.isOvernight,
-                    )
-                    eventId = calendarProvider.upsertEvent(
-                        existingEventId = current?.providerEventId ?: prev.providerEventId,
-                        calendarId = targetCalId,
-                        title = preset.name,
-                        description = buildShiftDescription(preset.shortCode, prev.secondaryTagName, prev.notes),
-                        location = "",
-                        startMillis = startMillis,
-                        endMillis = endMillis,
-                        isAllDay = preset.isAllDay,
-                        reminderMinutes = if (preset.reminderEnabled) preset.reminderMinutesBefore else null,
-                    )
-                } else {
-                    current?.providerEventId?.let { calendarProvider.deleteEvent(it) }
-                }
-            } else if (!prev.customName.isNullOrBlank() && prev.providerEventId != null && targetCalId != null) {
-                val (startMillis, endMillis) = ShiftTimeUtils.shiftInstantRange(
-                    date = prev.date,
-                    startMinute = prev.customStartMinute ?: (9 * 60),
-                    endMinute = prev.customEndMinute ?: (17 * 60),
-                    isAllDay = prev.customIsAllDay,
-                    isOvernight = prev.customIsOvernight,
-                )
-                eventId = calendarProvider.upsertEvent(
-                    existingEventId = current?.providerEventId ?: prev.providerEventId,
-                    calendarId = targetCalId,
-                    title = prev.customName,
-                    description = buildShiftDescription(
-                        prev.customShortCode ?: prev.customName.take(3).uppercase(),
-                        prev.secondaryTagName,
-                        prev.notes,
-                    ),
-                    location = "",
-                    startMillis = startMillis,
-                    endMillis = endMillis,
-                    isAllDay = prev.customIsAllDay,
-                    reminderMinutes = if (prev.reminderEnabled == true) prev.reminderMinutesBefore else null,
-                )
-            } else {
-                current?.providerEventId?.let { calendarProvider.deleteEvent(it) }
-            }
-            dao.upsertAssignment(ShiftAssignmentEntity.fromDomain(prev.copy(providerEventId = eventId)))
+            val presetSyncId = prev.presetId?.let { dao.getPresetById(it)?.syncId }
+            dao.upsertAssignment(
+                ShiftAssignmentEntity.fromDomain(
+                    assignment = prev,
+                    presetSyncId = presetSyncId,
+                    updatedAt = System.currentTimeMillis(),
+                    deleted = false,
+                ),
+            )
         }
-        triggerRefresh()
+        refreshPendingCount()
         onScheduleMutated()
     }
 
-    suspend fun saveCalendarEvent(
+    suspend fun updateNotesForDate(date: LocalDate, notes: String) {
+        val existingEntity = dao.getActiveAssignmentForDate(date.toEpochDay())
+        val existing = existingEntity?.toDomain() ?: ShiftAssignment(date = date)
+        val updated = existing.copy(notes = notes)
+        if (!updated.hasPrimaryShift && !updated.hasSecondaryTag && updated.notes.isBlank()) {
+            dao.softDeleteAssignmentForDate(date.toEpochDay(), System.currentTimeMillis())
+        } else {
+            dao.upsertAssignment(
+                ShiftAssignmentEntity.fromDomain(
+                    assignment = updated,
+                    presetSyncId = existingEntity?.presetSyncId,
+                    updatedAt = System.currentTimeMillis(),
+                    deleted = false,
+                ),
+            )
+        }
+        refreshPendingCount()
+        onScheduleMutated()
+    }
+
+    // -------------------------------------------------------------------------
+    // Local / NAS Events CRUD (100% Private, Offline-first)
+    // -------------------------------------------------------------------------
+
+    suspend fun saveLocalEvent(
         existingEventId: Long?,
-        calendarId: Long,
         title: String,
         description: String,
         location: String,
         startMillis: Long,
         endMillis: Long,
         isAllDay: Boolean,
+        colorArgb: Long,
         reminderMinutes: Int?,
-    ): Long? {
-        val id = calendarProvider.upsertEvent(
-            existingEventId = existingEventId,
-            calendarId = calendarId,
-            title = title,
-            description = description,
-            location = location,
+    ): Long {
+        val existing = existingEventId?.let { dao.getEventById(it) }
+        val entity = LocalEventEntity(
+            id = existing?.id ?: 0L,
+            syncId = existing?.syncId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+            title = title.trim(),
+            description = description.trim(),
+            location = location.trim(),
             startMillis = startMillis,
             endMillis = endMillis,
             isAllDay = isAllDay,
+            colorArgb = colorArgb,
             reminderMinutes = reminderMinutes,
+            updatedAt = System.currentTimeMillis(),
+            deleted = false,
         )
-        triggerRefresh()
+        val savedId = dao.upsertEvent(entity)
+        refreshPendingCount()
         onScheduleMutated()
-        return id
+        return savedId
     }
 
-    suspend fun deleteCalendarEvent(eventId: Long): Boolean {
-        val ok = calendarProvider.deleteEvent(eventId)
-        triggerRefresh()
+    suspend fun deleteLocalEvent(eventId: Long): Boolean {
+        dao.softDeleteEvent(eventId, System.currentTimeMillis())
+        refreshPendingCount()
         onScheduleMutated()
-        return ok
+        return true
     }
 
-    // Preferences pass-throughs
-    suspend fun setWeekStartDay(day: DayOfWeek) {
-        preferencesRepository.setWeekStartDay(day)
-        onScheduleMutated()
+    // -------------------------------------------------------------------------
+    // Self-Hosted NAS Pairing & Two-Way Offline-First Sync
+    // -------------------------------------------------------------------------
+
+    suspend fun pairWithNas(serverUrl: String, passphrase: String): Result<String> {
+        _nasSyncStatus.value = _nasSyncStatus.value.copy(
+            state = NasConnectionState.SYNCING,
+            message = "Connecting to NAS…",
+        )
+        val pairResult = nasClient.pair(serverUrl, passphrase)
+        return pairResult.fold(
+            onSuccess = { (normalizedUrl, resp) ->
+                preferencesRepository.saveNasCredentials(
+                    serverUrl = normalizedUrl,
+                    syncToken = resp.token,
+                    serverName = resp.serverName,
+                )
+                val status = syncWithNas(forceFull = true)
+                if (status.state == NasConnectionState.SYNCED) {
+                    Result.success("Connected to ${resp.serverName}")
+                } else {
+                    Result.failure(Exception(status.message.ifBlank { "Paired, but sync failed" }))
+                }
+            },
+            onFailure = { err ->
+                val state = if (err is NasAuthException) NasConnectionState.AUTH_ERROR else NasConnectionState.OFFLINE
+                _nasSyncStatus.value = _nasSyncStatus.value.copy(
+                    state = state,
+                    message = err.message ?: "Could not connect to NAS",
+                )
+                Result.failure(err)
+            },
+        )
     }
 
-    suspend fun setVisibleCalendarIds(ids: Set<Long>) {
-        preferencesRepository.setVisibleCalendarIds(ids)
-        triggerRefresh()
-        onScheduleMutated()
+    suspend fun disconnectNas() {
+        preferencesRepository.clearNasCredentials()
+        _nasSyncStatus.value = NasSyncStatus(
+            state = NasConnectionState.NOT_CONFIGURED,
+            lastSyncAt = 0L,
+            pendingChanges = 0,
+            message = "Offline only",
+        )
     }
 
-    suspend fun setTargetSyncCalendarId(calendarId: Long?) {
-        preferencesRepository.setTargetSyncCalendarId(calendarId)
-    }
-
-    suspend fun setOnboardingDismissed(dismissed: Boolean) {
-        preferencesRepository.setOnboardingDismissed(dismissed)
-    }
-
-    suspend fun setAutoMatchCalendarEvents(enabled: Boolean) {
-        preferencesRepository.setAutoMatchCalendarEvents(enabled)
-        triggerRefresh()
-        onScheduleMutated()
-    }
-
-    suspend fun setUseDynamicColor(enabled: Boolean) {
-        preferencesRepository.setUseDynamicColor(enabled)
-    }
-
-    suspend fun setThemeMode(mode: ThemeMode) {
-        preferencesRepository.setThemeMode(mode)
-    }
-
-    private suspend fun resolveTargetSyncCalendarId(): Long? {
-        if (!calendarProvider.hasWritePermission()) return null
+    suspend fun refreshPendingCount() {
         val prefs = preferencesRepository.currentPreferences()
-        val writableCalendars = calendarProvider.getDeviceCalendars().filter { it.canWrite }
-        if (writableCalendars.isEmpty()) return null
-        return prefs.targetSyncCalendarId?.takeIf { id -> writableCalendars.any { it.id == id } }
-            ?: writableCalendars.firstOrNull { it.isPrimary }?.id
-            ?: writableCalendars.first().id
+        if (!prefs.isNasConfigured) {
+            _nasSyncStatus.value = NasSyncStatus(
+                state = NasConnectionState.NOT_CONFIGURED,
+                lastSyncAt = 0L,
+                pendingChanges = 0,
+                message = "Offline only",
+            )
+            return
+        }
+        val pending = dao.countModifiedSince(prefs.nasLastSyncAt)
+        val current = _nasSyncStatus.value
+        _nasSyncStatus.value = current.copy(
+            lastSyncAt = prefs.nasLastSyncAt,
+            pendingChanges = pending,
+            state = if (current.state == NasConnectionState.NOT_CONFIGURED) NasConnectionState.OFFLINE else current.state,
+        )
     }
 
-    private fun buildShiftDescription(shortCode: String, secondaryTag: String?, notes: String): String {
-        val parts = mutableListOf<String>()
-        parts.add("CalendarS [$shortCode]")
-        if (!secondaryTag.isNullOrBlank()) parts.add("Tag: $secondaryTag")
-        if (notes.isNotBlank()) parts.add(notes)
-        return parts.joinToString("\n")
+    suspend fun syncWithNas(forceFull: Boolean = false): NasSyncStatus = syncMutex.withLock {
+        val prefs = preferencesRepository.currentPreferences()
+        if (!prefs.isNasConfigured) {
+            val status = NasSyncStatus(
+                state = NasConnectionState.NOT_CONFIGURED,
+                lastSyncAt = 0L,
+                pendingChanges = 0,
+                message = "Offline only",
+            )
+            _nasSyncStatus.value = status
+            return status
+        }
+
+        val lastSyncAt = if (forceFull) 0L else prefs.nasLastSyncAt
+        val pendingBefore = dao.countModifiedSince(prefs.nasLastSyncAt)
+        _nasSyncStatus.value = NasSyncStatus(
+            state = NasConnectionState.SYNCING,
+            lastSyncAt = prefs.nasLastSyncAt,
+            pendingChanges = pendingBefore,
+            message = "Syncing with ${prefs.nasServerName.ifBlank { "NAS" }}…",
+        )
+
+        // Collect all local entities (or changes since lastSyncAt)
+        val allPresets = dao.getAllPresetsForSync()
+        val presetSyncIdByLocalId = allPresets.associate { it.id to it.syncId }
+        val allTags = dao.getAllSecondaryTagsForSync()
+        val allAssignments = dao.getAllAssignmentsForSync()
+        val allEvents = dao.getAllEventsForSync()
+
+        val pushPresets = allPresets
+            .filter { forceFull || lastSyncAt == 0L || it.updatedAt > lastSyncAt }
+            .map {
+                NasPresetDto(
+                    syncId = it.syncId,
+                    name = it.name,
+                    shortCode = it.shortCode,
+                    colorArgb = it.colorArgb,
+                    startMinute = it.startMinute,
+                    endMinute = it.endMinute,
+                    isAllDay = it.isAllDay,
+                    isOvernight = it.isOvernight,
+                    reminderEnabled = it.reminderEnabled,
+                    reminderMinutesBefore = it.reminderMinutesBefore,
+                    sortOrder = it.sortOrder,
+                    updatedAt = it.updatedAt,
+                    deleted = it.deleted,
+                )
+            }
+
+        val pushTags = allTags
+            .filter { forceFull || lastSyncAt == 0L || it.updatedAt > lastSyncAt }
+            .map {
+                NasSecondaryTagDto(
+                    syncId = it.syncId,
+                    name = it.name,
+                    shortCode = it.shortCode,
+                    colorArgb = it.colorArgb,
+                    updatedAt = it.updatedAt,
+                    deleted = it.deleted,
+                )
+            }
+
+        val pushAssignments = allAssignments
+            .filter { forceFull || lastSyncAt == 0L || it.updatedAt > lastSyncAt }
+            .map {
+                val resolvedPresetSyncId = it.presetSyncId ?: it.presetId?.let { pid -> presetSyncIdByLocalId[pid] }
+                NasAssignmentDto(
+                    dateEpochDay = it.dateEpochDay,
+                    presetSyncId = resolvedPresetSyncId,
+                    customName = it.customName,
+                    customShortCode = it.customShortCode,
+                    customColorArgb = it.customColorArgb,
+                    customStartMinute = it.customStartMinute,
+                    customEndMinute = it.customEndMinute,
+                    customIsAllDay = it.customIsAllDay,
+                    customIsOvernight = it.customIsOvernight,
+                    secondaryTagName = it.secondaryTagName,
+                    secondaryTagCode = it.secondaryTagCode,
+                    secondaryTagColorArgb = it.secondaryTagColorArgb,
+                    notes = it.notes,
+                    reminderEnabled = it.reminderEnabled,
+                    reminderMinutesBefore = it.reminderMinutesBefore,
+                    updatedAt = it.updatedAt,
+                    deleted = it.deleted,
+                )
+            }
+
+        val pushEvents = allEvents
+            .filter { forceFull || lastSyncAt == 0L || it.updatedAt > lastSyncAt }
+            .map {
+                NasEventDto(
+                    syncId = it.syncId,
+                    title = it.title,
+                    description = it.description,
+                    location = it.location,
+                    startMillis = it.startMillis,
+                    endMillis = it.endMillis,
+                    isAllDay = it.isAllDay,
+                    colorArgb = it.colorArgb,
+                    reminderMinutes = it.reminderMinutes,
+                    updatedAt = it.updatedAt,
+                    deleted = it.deleted,
+                )
+            }
+
+        val responseResult = nasClient.sync(
+            rawServerUrl = prefs.nasServerUrl,
+            token = prefs.nasSyncToken,
+            request = NasSyncRequest(
+                deviceId = "android",
+                lastSyncAt = lastSyncAt,
+                presets = pushPresets,
+                secondaryTags = pushTags,
+                assignments = pushAssignments,
+                events = pushEvents,
+            ),
+        )
+
+        return responseResult.fold(
+            onSuccess = { resp ->
+                // 1. Merge incoming presets (LWW on updatedAt)
+                resp.presets.forEach { dto ->
+                    val existing = dao.getPresetBySyncId(dto.syncId)
+                    if (existing == null || dto.updatedAt > existing.updatedAt) {
+                        dao.upsertPreset(
+                            ShiftPresetEntity(
+                                id = existing?.id ?: 0L,
+                                syncId = dto.syncId,
+                                name = dto.name,
+                                shortCode = dto.shortCode,
+                                colorArgb = dto.colorArgb,
+                                startMinute = dto.startMinute,
+                                endMinute = dto.endMinute,
+                                isAllDay = dto.isAllDay,
+                                isOvernight = dto.isOvernight,
+                                reminderEnabled = dto.reminderEnabled,
+                                reminderMinutesBefore = dto.reminderMinutesBefore,
+                                syncToCalendar = true,
+                                matchKeywordsCsv = existing?.matchKeywordsCsv.orEmpty(),
+                                sortOrder = dto.sortOrder,
+                                updatedAt = dto.updatedAt,
+                                deleted = dto.deleted,
+                            ),
+                        )
+                    }
+                }
+
+                // Rebuild syncId -> localId map after preset merges
+                val localIdByPresetSyncId = dao.getAllPresetsForSync().associate { it.syncId to it.id }
+
+                // 2. Merge incoming secondary tags
+                resp.secondaryTags.forEach { dto ->
+                    val existing = dao.getSecondaryTagBySyncId(dto.syncId)
+                    if (existing == null || dto.updatedAt > existing.updatedAt) {
+                        dao.upsertSecondaryTag(
+                            SecondaryTagEntity(
+                                id = existing?.id ?: 0L,
+                                syncId = dto.syncId,
+                                name = dto.name,
+                                shortCode = dto.shortCode,
+                                colorArgb = dto.colorArgb,
+                                updatedAt = dto.updatedAt,
+                                deleted = dto.deleted,
+                            ),
+                        )
+                    }
+                }
+
+                // 3. Merge incoming assignments
+                resp.assignments.forEach { dto ->
+                    val existing = dao.getAssignmentForDate(dto.dateEpochDay)
+                    if (existing == null || dto.updatedAt > existing.updatedAt) {
+                        val mappedPresetId = dto.presetSyncId?.let { localIdByPresetSyncId[it] }
+                        dao.upsertAssignment(
+                            ShiftAssignmentEntity(
+                                dateEpochDay = dto.dateEpochDay,
+                                presetId = mappedPresetId,
+                                presetSyncId = dto.presetSyncId,
+                                customName = dto.customName,
+                                customShortCode = dto.customShortCode,
+                                customColorArgb = dto.customColorArgb,
+                                customStartMinute = dto.customStartMinute,
+                                customEndMinute = dto.customEndMinute,
+                                customIsAllDay = dto.customIsAllDay,
+                                customIsOvernight = dto.customIsOvernight,
+                                secondaryTagName = dto.secondaryTagName,
+                                secondaryTagCode = dto.secondaryTagCode,
+                                secondaryTagColorArgb = dto.secondaryTagColorArgb,
+                                notes = dto.notes,
+                                providerEventId = null,
+                                reminderEnabled = dto.reminderEnabled,
+                                reminderMinutesBefore = dto.reminderMinutesBefore,
+                                updatedAt = dto.updatedAt,
+                                deleted = dto.deleted,
+                            ),
+                        )
+                    }
+                }
+
+                // 4. Merge incoming events
+                resp.events.forEach { dto ->
+                    val existing = dao.getEventBySyncId(dto.syncId)
+                    if (existing == null || dto.updatedAt > existing.updatedAt) {
+                        dao.upsertEvent(
+                            LocalEventEntity(
+                                id = existing?.id ?: 0L,
+                                syncId = dto.syncId,
+                                title = dto.title,
+                                description = dto.description,
+                                location = dto.location,
+                                startMillis = dto.startMillis,
+                                endMillis = dto.endMillis,
+                                isAllDay = dto.isAllDay,
+                                colorArgb = dto.colorArgb,
+                                reminderMinutes = dto.reminderMinutes,
+                                updatedAt = dto.updatedAt,
+                                deleted = dto.deleted,
+                            ),
+                        )
+                    }
+                }
+
+                val syncStamp = maxOf(resp.serverTime, System.currentTimeMillis())
+                preferencesRepository.setNasLastSyncAt(syncStamp)
+                val status = NasSyncStatus(
+                    state = NasConnectionState.SYNCED,
+                    lastSyncAt = syncStamp,
+                    pendingChanges = 0,
+                    message = "Synced with ${resp.serverName}",
+                )
+                _nasSyncStatus.value = status
+                onScheduleMutated()
+                status
+            },
+            onFailure = { err ->
+                val state = if (err is NasAuthException) NasConnectionState.AUTH_ERROR else NasConnectionState.OFFLINE
+                val pending = dao.countModifiedSince(prefs.nasLastSyncAt)
+                val status = NasSyncStatus(
+                    state = state,
+                    lastSyncAt = prefs.nasLastSyncAt,
+                    pendingChanges = pending,
+                    message = if (state == NasConnectionState.AUTH_ERROR) {
+                        err.message ?: "Authentication failed — re-pair in Settings"
+                    } else {
+                        "Offline · saved locally"
+                    },
+                )
+                _nasSyncStatus.value = status
+                status
+            },
+        )
     }
+
+    // -------------------------------------------------------------------------
+    // Settings helpers
+    // -------------------------------------------------------------------------
+
+    suspend fun setWeekStartDay(day: DayOfWeek) = preferencesRepository.setWeekStartDay(day)
+    suspend fun setUseDynamicColor(enabled: Boolean) = preferencesRepository.setUseDynamicColor(enabled)
+    suspend fun setThemeMode(mode: ThemeMode) = preferencesRepository.setThemeMode(mode)
+    suspend fun setOnboardingDismissed(dismissed: Boolean) = preferencesRepository.setOnboardingDismissed(dismissed)
+    suspend fun setNasAutoSync(enabled: Boolean) = preferencesRepository.setNasAutoSync(enabled)
 }

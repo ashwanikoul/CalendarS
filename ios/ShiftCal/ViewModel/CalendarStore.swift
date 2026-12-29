@@ -12,9 +12,9 @@ final class CalendarStore: ObservableObject {
     @Published private(set) var presets: [ShiftPreset] = []
     @Published private(set) var secondaryTags: [SecondaryTag] = []
     @Published private(set) var preferences: AppPreferences = AppPreferences()
-    @Published private(set) var deviceCalendars: [DeviceCalendarInfo] = []
     @Published private(set) var schedules: [CalendarDay: DaySchedule] = [:]
-    @Published private(set) var hasCalendarAccess: Bool = false
+    @Published private(set) var nasConfig: NasConfig = NasConfig()
+    @Published private(set) var nasSyncStatus: NasSyncStatus = NasSyncStatus()
 
     @Published var isPaintMode: Bool = false
     @Published var activeBrush: PaintBrush?
@@ -22,37 +22,41 @@ final class CalendarStore: ObservableObject {
     @Published var toastMessage: String?
 
     private let localStore: LocalStore
-    private let eventKit: EventKitService
+    private let nasClient = NasSyncClient()
     private var assignmentsByKey: [String: ShiftAssignment] = [:]
-    private var observerToken: NSObjectProtocol?
+    private var eventsById: [String: LocalNasEvent] = [:]
+    private var presetUpdatedAt: [String: Int64] = [:]
+    private var deletedPresetIds: [String: Int64] = [:]
+    private var tagUpdatedAt: [String: Int64] = [:]
+    private var deletedTagIds: [String: Int64] = [:]
+    private var assignmentUpdatedAt: [String: Int64] = [:]
+    private var deletedAssignmentDays: [String: Int64] = [:]
+    private var autoSyncTask: Task<Void, Never>?
 
-    init(
-        localStore: LocalStore = LocalStore(),
-        eventKit: EventKitService = EventKitService()
-    ) {
+    init(localStore: LocalStore = LocalStore()) {
         self.localStore = localStore
-        self.eventKit = eventKit
-
         let snapshot = localStore.load()
         self.presets = snapshot.presets.sorted { $0.sortOrder < $1.sortOrder }
         self.assignmentsByKey = snapshot.assignments
         self.secondaryTags = snapshot.secondaryTags
         self.preferences = snapshot.preferences
-        self.hasCalendarAccess = eventKit.hasFullAccess
+        self.nasConfig = snapshot.nasConfig
+        self.eventsById = Dictionary(uniqueKeysWithValues: snapshot.events.map { ($0.id, $0) })
+        self.presetUpdatedAt = snapshot.presetUpdatedAt
+        self.deletedPresetIds = snapshot.deletedPresetIds
+        self.tagUpdatedAt = snapshot.tagUpdatedAt
+        self.deletedTagIds = snapshot.deletedTagIds
+        self.assignmentUpdatedAt = snapshot.assignmentUpdatedAt
+        self.deletedAssignmentDays = snapshot.deletedAssignmentDays
 
-        observerToken = eventKit.observeChanges { [weak self] in
-            Task { @MainActor in
-                self?.refreshAll()
-            }
+        rebuildSchedules()
+        refreshSyncStatus()
+        if nasConfig.isConfigured && nasConfig.autoSync {
+            Task { await syncWithNas(silent: true) }
         }
-        refreshAll()
     }
 
-    deinit {
-        if let token = observerToken {
-            NotificationCenter.default.removeObserver(token)
-        }
-    }
+    private func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
     var monthGridDays: [CalendarDay] {
         ShiftTimeUtils.monthGridDays(yearMonth: displayedMonth, weekStartDay: preferences.weekStartDay)
@@ -60,14 +64,6 @@ final class CalendarStore: ObservableObject {
 
     var weekDays: [CalendarDay] {
         ShiftTimeUtils.weekDays(anchor: selectedDay, weekStartDay: preferences.weekStartDay)
-    }
-
-    var visibleDays: [CalendarDay] {
-        switch viewMode {
-        case .month: return monthGridDays
-        case .week: return weekDays
-        case .day: return [selectedDay]
-        }
     }
 
     var selectedDaySchedule: DaySchedule {
@@ -82,24 +78,6 @@ final class CalendarStore: ObservableObject {
             return presets.first.map { .preset($0) }
         }
         return activeBrush ?? presets.first.map { .preset($0) }
-    }
-
-    func requestCalendarAndNotificationAccess() {
-        Task {
-            let granted = await eventKit.requestAccess()
-            await ReminderScheduler.requestPermissionIfNeeded()
-            hasCalendarAccess = granted
-            refreshAll()
-            if !granted {
-                showToast("Enable Calendar access in iPhone Settings to sync Google Calendar")
-            }
-        }
-    }
-
-    func refreshAll() {
-        hasCalendarAccess = eventKit.hasFullAccess
-        deviceCalendars = eventKit.fetchCalendars()
-        rebuildSchedules()
     }
 
     // MARK: - Navigation
@@ -159,7 +137,295 @@ final class CalendarStore: ObservableObject {
         rebuildSchedules()
     }
 
-    // MARK: - Paint Mode
+    // MARK: - NAS Sync
+
+    func pairWithNas(serverUrl: String, passphrase: String) {
+        nasSyncStatus.state = .syncing
+        nasSyncStatus.message = "Connecting to NAS…"
+        Task {
+            do {
+                let paired = try await nasClient.pair(rawUrl: serverUrl, passphrase: passphrase)
+                nasConfig.serverUrl = paired.url
+                nasConfig.syncToken = paired.token
+                nasConfig.serverName = paired.serverName
+                nasConfig.lastSyncAt = 0
+                persistOnly()
+                await syncWithNas(forceFull: true, silent: false)
+            } catch let err as NasSyncError {
+                if case .unauthorized = err {
+                    nasSyncStatus.state = .authError
+                } else {
+                    nasSyncStatus.state = .offline
+                }
+                nasSyncStatus.message = err.localizedDescription
+                showToast(err.localizedDescription)
+            } catch {
+                nasSyncStatus.state = .offline
+                nasSyncStatus.message = error.localizedDescription
+                showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    func disconnectNas() {
+        nasConfig = NasConfig()
+        persistOnly()
+        nasSyncStatus = NasSyncStatus(state: .notConfigured, lastSyncAt: 0, pendingChanges: 0, message: "Offline only")
+        showToast("Disconnected from NAS")
+    }
+
+    func setNasAutoSync(_ enabled: Bool) {
+        nasConfig.autoSync = enabled
+        persistOnly()
+        if enabled && nasConfig.isConfigured {
+            Task { await syncWithNas(silent: true) }
+        }
+    }
+
+    func syncWithNas(forceFull: Bool = false, silent: Bool = false) async {
+        guard nasConfig.isConfigured else {
+            nasSyncStatus = NasSyncStatus(state: .notConfigured, lastSyncAt: 0, pendingChanges: 0, message: "Offline only")
+            return
+        }
+        let lastSync = forceFull ? 0 : nasConfig.lastSyncAt
+        nasSyncStatus.state = .syncing
+        nasSyncStatus.message = "Syncing with \(nasConfig.serverName.isEmpty ? "NAS" : nasConfig.serverName)…"
+
+        var pushPresets: [NasPresetDto] = []
+        for p in presets {
+            let sid = p.id.uuidString
+            let ts = presetUpdatedAt[sid] ?? nowMs()
+            if forceFull || lastSync == 0 || ts > lastSync {
+                pushPresets.append(NasPresetDto(
+                    syncId: sid, name: p.name, shortCode: p.shortCode, colorArgb: Int64(p.colorHex),
+                    startMinute: p.startMinute, endMinute: p.endMinute, isAllDay: p.isAllDay,
+                    isOvernight: p.isOvernight, reminderEnabled: p.reminderEnabled,
+                    reminderMinutesBefore: p.reminderMinutesBefore, sortOrder: p.sortOrder,
+                    updatedAt: ts, deleted: false
+                ))
+            }
+        }
+        for (sid, ts) in deletedPresetIds where forceFull || lastSync == 0 || ts > lastSync {
+            pushPresets.append(NasPresetDto(
+                syncId: sid, name: "", shortCode: "", colorArgb: 0xFF3B82F6,
+                startMinute: 540, endMinute: 1020, isAllDay: false, isOvernight: false,
+                reminderEnabled: false, reminderMinutesBefore: 60, sortOrder: 0,
+                updatedAt: ts, deleted: true
+            ))
+        }
+
+        var pushTags: [NasSecondaryTagDto] = []
+        for t in secondaryTags {
+            let sid = t.id.uuidString
+            let ts = tagUpdatedAt[sid] ?? nowMs()
+            if forceFull || lastSync == 0 || ts > lastSync {
+                pushTags.append(NasSecondaryTagDto(
+                    syncId: sid, name: t.name, shortCode: t.shortCode,
+                    colorArgb: Int64(t.colorHex), updatedAt: ts, deleted: false
+                ))
+            }
+        }
+        for (sid, ts) in deletedTagIds where forceFull || lastSync == 0 || ts > lastSync {
+            pushTags.append(NasSecondaryTagDto(syncId: sid, name: "", shortCode: "", colorArgb: 0xFFEC4899, updatedAt: ts, deleted: true))
+        }
+
+        var pushAssignments: [NasAssignmentDto] = []
+        for (key, a) in assignmentsByKey {
+            let ts = assignmentUpdatedAt[key] ?? nowMs()
+            if forceFull || lastSync == 0 || ts > lastSync {
+                pushAssignments.append(NasAssignmentDto(
+                    dateEpochDay: epochDay(for: a.day),
+                    presetSyncId: a.presetId?.uuidString,
+                    customName: a.customName,
+                    customShortCode: a.customShortCode,
+                    customColorArgb: a.customColorHex.map { Int64($0) },
+                    customStartMinute: a.customStartMinute,
+                    customEndMinute: a.customEndMinute,
+                    customIsAllDay: a.customIsAllDay,
+                    customIsOvernight: a.customIsOvernight,
+                    secondaryTagName: a.secondaryTagName,
+                    secondaryTagCode: a.secondaryTagCode,
+                    secondaryTagColorArgb: a.secondaryTagColorHex.map { Int64($0) },
+                    notes: a.notes,
+                    reminderEnabled: a.reminderEnabled,
+                    reminderMinutesBefore: a.reminderMinutesBefore,
+                    updatedAt: ts,
+                    deleted: false
+                ))
+            }
+        }
+        for (key, ts) in deletedAssignmentDays where forceFull || lastSync == 0 || ts > lastSync {
+            if let day = parseDayKey(key) {
+                pushAssignments.append(NasAssignmentDto(
+                    dateEpochDay: epochDay(for: day),
+                    presetSyncId: nil, customName: nil, customShortCode: nil,
+                    customColorArgb: nil, customStartMinute: nil, customEndMinute: nil,
+                    customIsAllDay: false, customIsOvernight: false,
+                    secondaryTagName: nil, secondaryTagCode: nil, secondaryTagColorArgb: nil,
+                    notes: "", reminderEnabled: nil, reminderMinutesBefore: nil,
+                    updatedAt: ts, deleted: true
+                ))
+            }
+        }
+
+        let pushEvents: [NasEventDto] = eventsById.values
+            .filter { forceFull || lastSync == 0 || $0.updatedAt > lastSync }
+            .map {
+                NasEventDto(
+                    syncId: $0.id,
+                    title: $0.title,
+                    description: $0.notes,
+                    location: $0.location,
+                    startMillis: Int64($0.startDate.timeIntervalSince1970 * 1000),
+                    endMillis: Int64($0.endDate.timeIntervalSince1970 * 1000),
+                    isAllDay: $0.isAllDay,
+                    colorArgb: Int64($0.colorHex),
+                    reminderMinutes: $0.reminderMinutes,
+                    updatedAt: $0.updatedAt,
+                    deleted: $0.deleted
+                )
+            }
+
+        do {
+            let resp = try await nasClient.sync(
+                rawUrl: nasConfig.serverUrl,
+                token: nasConfig.syncToken,
+                payload: NasSyncRequest(
+                    deviceId: "ios",
+                    lastSyncAt: lastSync,
+                    presets: pushPresets,
+                    secondaryTags: pushTags,
+                    assignments: pushAssignments,
+                    events: pushEvents
+                )
+            )
+            applyServerResponse(resp)
+            nasConfig.lastSyncAt = max(resp.serverTime ?? nowMs(), nowMs())
+            if let name = resp.serverName, !name.isEmpty { nasConfig.serverName = name }
+            persistOnly()
+            rebuildSchedules()
+            WidgetCenter.shared.reloadAllTimelines()
+            scheduleRemindersAsync()
+            nasSyncStatus = NasSyncStatus(
+                state: .synced,
+                lastSyncAt: nasConfig.lastSyncAt,
+                pendingChanges: 0,
+                message: "Synced with \(nasConfig.serverName)"
+            )
+            if !silent { showToast("Synced with \(nasConfig.serverName)") }
+        } catch let err as NasSyncError {
+            if case .unauthorized = err {
+                nasSyncStatus = NasSyncStatus(state: .authError, lastSyncAt: nasConfig.lastSyncAt, pendingChanges: countPendingChanges(), message: err.localizedDescription)
+                if !silent { showToast(err.localizedDescription) }
+            } else {
+                nasSyncStatus = NasSyncStatus(state: .offline, lastSyncAt: nasConfig.lastSyncAt, pendingChanges: countPendingChanges(), message: "Offline · saved locally")
+                if !silent { showToast("NAS unreachable — saved locally") }
+            }
+        } catch {
+            nasSyncStatus = NasSyncStatus(state: .offline, lastSyncAt: nasConfig.lastSyncAt, pendingChanges: countPendingChanges(), message: "Offline · saved locally")
+        }
+    }
+
+    private func applyServerResponse(_ resp: NasSyncResponse) {
+        for dto in resp.presets ?? [] {
+            let localTs = max(presetUpdatedAt[dto.syncId] ?? 0, deletedPresetIds[dto.syncId] ?? 0)
+            guard dto.updatedAt > localTs else { continue }
+            let uuid = UUID(uuidString: dto.syncId) ?? UUID()
+            if dto.deleted {
+                presets.removeAll { $0.id.uuidString == dto.syncId }
+                deletedPresetIds[dto.syncId] = dto.updatedAt
+            } else {
+                let p = ShiftPreset(
+                    id: uuid, name: dto.name, shortCode: dto.shortCode,
+                    colorHex: UInt32(truncatingIfNeeded: dto.colorArgb),
+                    startMinute: dto.startMinute, endMinute: dto.endMinute,
+                    isAllDay: dto.isAllDay, isOvernight: dto.isOvernight,
+                    reminderEnabled: dto.reminderEnabled, reminderMinutesBefore: dto.reminderMinutesBefore,
+                    syncToCalendar: true, matchKeywords: [], sortOrder: dto.sortOrder
+                )
+                if let idx = presets.firstIndex(where: { $0.id.uuidString == dto.syncId }) {
+                    presets[idx] = p
+                } else {
+                    presets.append(p)
+                }
+                presetUpdatedAt[dto.syncId] = dto.updatedAt
+                deletedPresetIds.removeValue(forKey: dto.syncId)
+            }
+        }
+        presets.sort { $0.sortOrder < $1.sortOrder }
+
+        for dto in resp.secondaryTags ?? [] {
+            let localTs = max(tagUpdatedAt[dto.syncId] ?? 0, deletedTagIds[dto.syncId] ?? 0)
+            guard dto.updatedAt > localTs else { continue }
+            let uuid = UUID(uuidString: dto.syncId) ?? UUID()
+            if dto.deleted {
+                secondaryTags.removeAll { $0.id.uuidString == dto.syncId }
+                deletedTagIds[dto.syncId] = dto.updatedAt
+            } else {
+                let tag = SecondaryTag(id: uuid, name: dto.name, shortCode: dto.shortCode, colorHex: UInt32(truncatingIfNeeded: dto.colorArgb))
+                if let idx = secondaryTags.firstIndex(where: { $0.id.uuidString == dto.syncId }) {
+                    secondaryTags[idx] = tag
+                } else {
+                    secondaryTags.append(tag)
+                }
+                tagUpdatedAt[dto.syncId] = dto.updatedAt
+                deletedTagIds.removeValue(forKey: dto.syncId)
+            }
+        }
+
+        for dto in resp.assignments ?? [] {
+            let day = dayFromEpochDay(dto.dateEpochDay)
+            let localTs = max(assignmentUpdatedAt[day.key] ?? 0, deletedAssignmentDays[day.key] ?? 0)
+            guard dto.updatedAt > localTs else { continue }
+            if dto.deleted {
+                assignmentsByKey.removeValue(forKey: day.key)
+                deletedAssignmentDays[day.key] = dto.updatedAt
+            } else {
+                let presetUuid = dto.presetSyncId.flatMap { UUID(uuidString: $0) }
+                assignmentsByKey[day.key] = ShiftAssignment(
+                    day: day,
+                    presetId: presetUuid,
+                    customName: dto.customName,
+                    customShortCode: dto.customShortCode,
+                    customColorHex: dto.customColorArgb.map { UInt32(truncatingIfNeeded: $0) },
+                    customStartMinute: dto.customStartMinute,
+                    customEndMinute: dto.customEndMinute,
+                    customIsAllDay: dto.customIsAllDay,
+                    customIsOvernight: dto.customIsOvernight,
+                    secondaryTagName: dto.secondaryTagName,
+                    secondaryTagCode: dto.secondaryTagCode,
+                    secondaryTagColorHex: dto.secondaryTagColorArgb.map { UInt32(truncatingIfNeeded: $0) },
+                    notes: dto.notes,
+                    eventKitIdentifier: nil,
+                    reminderEnabled: dto.reminderEnabled,
+                    reminderMinutesBefore: dto.reminderMinutesBefore
+                )
+                assignmentUpdatedAt[day.key] = dto.updatedAt
+                deletedAssignmentDays.removeValue(forKey: day.key)
+            }
+        }
+
+        for dto in resp.events ?? [] {
+            let existing = eventsById[dto.syncId]
+            if existing == nil || dto.updatedAt > (existing?.updatedAt ?? 0) {
+                eventsById[dto.syncId] = LocalNasEvent(
+                    id: dto.syncId,
+                    title: dto.title,
+                    notes: dto.description,
+                    location: dto.location,
+                    startDate: Date(timeIntervalSince1970: Double(dto.startMillis) / 1000.0),
+                    endDate: Date(timeIntervalSince1970: Double(dto.endMillis) / 1000.0),
+                    isAllDay: dto.isAllDay,
+                    colorHex: UInt32(truncatingIfNeeded: dto.colorArgb),
+                    reminderMinutes: dto.reminderMinutes,
+                    updatedAt: dto.updatedAt,
+                    deleted: dto.deleted
+                )
+            }
+        }
+    }
+
+    // MARK: - Paint Mode & Shifts
 
     func togglePaintMode() {
         isPaintMode.toggle()
@@ -185,10 +451,7 @@ final class CalendarStore: ObservableObject {
         case let .secondaryTag(name, code, color):
             undo = assignSecondaryTag(name: name, shortCode: code, colorHex: color, to: day)
         case .clearShift:
-            let autoId = schedules[day]?.primaryShift?.isAutoMatchedFromCalendar == true
-                ? schedules[day]?.primaryShift?.eventKitIdentifier
-                : nil
-            undo = clearShift(on: day, autoMatchedEventId: autoId)
+            undo = clearShift(on: day)
         case .clearTag:
             undo = clearSecondaryTag(on: day)
         }
@@ -197,96 +460,21 @@ final class CalendarStore: ObservableObject {
 
     func undoLastPaint() {
         guard let entry = undoStack.popLast() else { return }
-        let current = assignmentsByKey[entry.day.key]
+        let ts = nowMs()
         if let prev = entry.previousAssignment {
-            var restored = prev
-            let targetCalId = resolveTargetSyncCalendarId()
-            if let pid = prev.presetId,
-               let preset = presets.first(where: { $0.id == pid }),
-               preset.syncToCalendar,
-               let calId = targetCalId {
-                let range = ShiftTimeUtils.shiftDateRange(
-                    day: prev.day,
-                    startMinute: preset.startMinute,
-                    endMinute: preset.endMinute,
-                    isAllDay: preset.isAllDay,
-                    isOvernight: preset.isOvernight
-                )
-                restored.eventKitIdentifier = eventKit.upsertEvent(
-                    existingIdentifier: current?.eventKitIdentifier ?? prev.eventKitIdentifier,
-                    calendarId: calId,
-                    title: preset.name,
-                    notes: buildShiftNotes(shortCode: preset.shortCode, tag: prev.secondaryTagName, notes: prev.notes),
-                    location: "",
-                    startDate: range.start,
-                    endDate: range.end,
-                    isAllDay: preset.isAllDay,
-                    reminderMinutes: preset.reminderEnabled ? preset.reminderMinutesBefore : nil
-                )
-            } else if let cName = prev.customName, !cName.isEmpty, prev.eventKitIdentifier != nil, let calId = targetCalId {
-                let range = ShiftTimeUtils.shiftDateRange(
-                    day: prev.day,
-                    startMinute: prev.customStartMinute ?? (9 * 60),
-                    endMinute: prev.customEndMinute ?? (17 * 60),
-                    isAllDay: prev.customIsAllDay,
-                    isOvernight: prev.customIsOvernight
-                )
-                restored.eventKitIdentifier = eventKit.upsertEvent(
-                    existingIdentifier: current?.eventKitIdentifier ?? prev.eventKitIdentifier,
-                    calendarId: calId,
-                    title: cName,
-                    notes: buildShiftNotes(shortCode: prev.customShortCode ?? String(cName.prefix(3)).uppercased(), tag: prev.secondaryTagName, notes: prev.notes),
-                    location: "",
-                    startDate: range.start,
-                    endDate: range.end,
-                    isAllDay: prev.customIsAllDay,
-                    reminderMinutes: prev.reminderEnabled == true ? prev.reminderMinutesBefore : nil
-                )
-            } else if let curId = current?.eventKitIdentifier {
-                eventKit.deleteEvent(identifier: curId)
-                restored.eventKitIdentifier = nil
-            }
-            assignmentsByKey[entry.day.key] = restored
+            assignmentsByKey[entry.day.key] = prev
+            assignmentUpdatedAt[entry.day.key] = ts
+            deletedAssignmentDays.removeValue(forKey: entry.day.key)
         } else {
-            if let curId = current?.eventKitIdentifier {
-                eventKit.deleteEvent(identifier: curId)
-            }
             assignmentsByKey.removeValue(forKey: entry.day.key)
+            deletedAssignmentDays[entry.day.key] = ts
         }
         persistAndRefresh()
     }
 
-    // MARK: - Shifts & Tags
-
     @discardableResult
     func assignPreset(_ preset: ShiftPreset, to day: CalendarDay) -> PaintUndoEntry {
         let previous = assignmentsByKey[day.key]
-        let targetCalId = resolveTargetSyncCalendarId()
-        var syncedId: String?
-
-        if preset.syncToCalendar, let calId = targetCalId {
-            let range = ShiftTimeUtils.shiftDateRange(
-                day: day,
-                startMinute: preset.startMinute,
-                endMinute: preset.endMinute,
-                isAllDay: preset.isAllDay,
-                isOvernight: preset.isOvernight
-            )
-            syncedId = eventKit.upsertEvent(
-                existingIdentifier: previous?.eventKitIdentifier,
-                calendarId: calId,
-                title: preset.name,
-                notes: buildShiftNotes(shortCode: preset.shortCode, tag: previous?.secondaryTagName, notes: previous?.notes ?? ""),
-                location: "",
-                startDate: range.start,
-                endDate: range.end,
-                isAllDay: preset.isAllDay,
-                reminderMinutes: preset.reminderEnabled ? preset.reminderMinutesBefore : nil
-            )
-        } else if let oldId = previous?.eventKitIdentifier {
-            eventKit.deleteEvent(identifier: oldId)
-        }
-
         assignmentsByKey[day.key] = ShiftAssignment(
             day: day,
             presetId: preset.id,
@@ -294,10 +482,12 @@ final class CalendarStore: ObservableObject {
             secondaryTagCode: previous?.secondaryTagCode,
             secondaryTagColorHex: previous?.secondaryTagColorHex,
             notes: previous?.notes ?? "",
-            eventKitIdentifier: syncedId,
+            eventKitIdentifier: nil,
             reminderEnabled: preset.reminderEnabled,
             reminderMinutesBefore: preset.reminderMinutesBefore
         )
+        assignmentUpdatedAt[day.key] = nowMs()
+        deletedAssignmentDays.removeValue(forKey: day.key)
         persistAndRefresh()
         return PaintUndoEntry(day: day, previousAssignment: previous)
     }
@@ -312,7 +502,6 @@ final class CalendarStore: ObservableObject {
         isAllDay: Bool,
         isOvernight: Bool,
         notes: String,
-        syncToCalendar: Bool,
         reminderEnabled: Bool,
         reminderMinutesBefore: Int
     ) {
@@ -320,30 +509,6 @@ final class CalendarStore: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let code = shortCode.trimmingCharacters(in: .whitespaces).prefix(4).uppercased()
         let finalCode = code.isEmpty ? String(trimmed.prefix(3)).uppercased() : code
-
-        var syncedId: String?
-        if syncToCalendar, let calId = resolveTargetSyncCalendarId() {
-            let range = ShiftTimeUtils.shiftDateRange(
-                day: day,
-                startMinute: startMinute,
-                endMinute: endMinute,
-                isAllDay: isAllDay,
-                isOvernight: isOvernight
-            )
-            syncedId = eventKit.upsertEvent(
-                existingIdentifier: previous?.eventKitIdentifier,
-                calendarId: calId,
-                title: trimmed,
-                notes: buildShiftNotes(shortCode: finalCode, tag: previous?.secondaryTagName, notes: notes),
-                location: "",
-                startDate: range.start,
-                endDate: range.end,
-                isAllDay: isAllDay,
-                reminderMinutes: reminderEnabled ? reminderMinutesBefore : nil
-            )
-        } else if let oldId = previous?.eventKitIdentifier {
-            eventKit.deleteEvent(identifier: oldId)
-        }
 
         assignmentsByKey[day.key] = ShiftAssignment(
             day: day,
@@ -359,10 +524,12 @@ final class CalendarStore: ObservableObject {
             secondaryTagCode: previous?.secondaryTagCode,
             secondaryTagColorHex: previous?.secondaryTagColorHex,
             notes: notes,
-            eventKitIdentifier: syncedId,
+            eventKitIdentifier: nil,
             reminderEnabled: reminderEnabled,
             reminderMinutesBefore: reminderMinutesBefore
         )
+        assignmentUpdatedAt[day.key] = nowMs()
+        deletedAssignmentDays.removeValue(forKey: day.key)
         persistAndRefresh()
         showToast("Saved custom shift")
     }
@@ -375,6 +542,8 @@ final class CalendarStore: ObservableObject {
         updated.secondaryTagCode = String(shortCode.trimmingCharacters(in: .whitespaces).prefix(3)).uppercased()
         updated.secondaryTagColorHex = colorHex
         assignmentsByKey[day.key] = updated
+        assignmentUpdatedAt[day.key] = nowMs()
+        deletedAssignmentDays.removeValue(forKey: day.key)
         persistAndRefresh()
         return PaintUndoEntry(day: day, previousAssignment: previous)
     }
@@ -390,20 +559,18 @@ final class CalendarStore: ObservableObject {
         previous.secondaryTagColorHex = nil
         if !previous.hasPrimaryShift && previous.notes.isEmpty {
             assignmentsByKey.removeValue(forKey: day.key)
+            deletedAssignmentDays[day.key] = nowMs()
         } else {
             assignmentsByKey[day.key] = previous
+            assignmentUpdatedAt[day.key] = nowMs()
         }
         persistAndRefresh()
         return PaintUndoEntry(day: day, previousAssignment: snapshot)
     }
 
     @discardableResult
-    func clearShift(on day: CalendarDay, autoMatchedEventId: String? = nil) -> PaintUndoEntry {
+    func clearShift(on day: CalendarDay) -> PaintUndoEntry {
         let previous = assignmentsByKey[day.key]
-        if let ekId = previous?.eventKitIdentifier ?? autoMatchedEventId {
-            eventKit.deleteEvent(identifier: ekId)
-        }
-
         if var existing = previous, existing.hasSecondaryTag {
             existing.presetId = nil
             existing.customName = nil
@@ -417,14 +584,16 @@ final class CalendarStore: ObservableObject {
             existing.reminderEnabled = nil
             existing.reminderMinutesBefore = nil
             assignmentsByKey[day.key] = existing
+            assignmentUpdatedAt[day.key] = nowMs()
         } else {
             assignmentsByKey.removeValue(forKey: day.key)
+            deletedAssignmentDays[day.key] = nowMs()
         }
         persistAndRefresh()
         return PaintUndoEntry(day: day, previousAssignment: previous)
     }
 
-    // MARK: - Presets & Secondary Tags CRUD
+    // MARK: - Presets & Tags CRUD
 
     func savePreset(_ preset: ShiftPreset) {
         if let idx = presets.firstIndex(where: { $0.id == preset.id }) {
@@ -434,22 +603,24 @@ final class CalendarStore: ObservableObject {
             newPreset.sortOrder = presets.count
             presets.append(newPreset)
         }
-        if isPaintMode {
-            activeBrush = .preset(preset)
-        }
+        let sid = preset.id.uuidString
+        presetUpdatedAt[sid] = nowMs()
+        deletedPresetIds.removeValue(forKey: sid)
+        if isPaintMode { activeBrush = .preset(preset) }
         persistAndRefresh()
         showToast("Saved shift preset \"\(preset.name)\"")
     }
 
     func deletePreset(_ id: UUID) {
+        let ts = nowMs()
         presets.removeAll { $0.id == id }
+        deletedPresetIds[id.uuidString] = ts
         for (key, var assignment) in assignmentsByKey where assignment.presetId == id {
             assignment.presetId = nil
             assignmentsByKey[key] = assignment
+            assignmentUpdatedAt[key] = ts
         }
-        if case let .preset(p) = activeBrush, p.id == id {
-            activeBrush = nil
-        }
+        if case let .preset(p) = activeBrush, p.id == id { activeBrush = nil }
         persistAndRefresh()
     }
 
@@ -459,48 +630,56 @@ final class CalendarStore: ObservableObject {
         } else {
             secondaryTags.append(tag)
         }
+        let sid = tag.id.uuidString
+        tagUpdatedAt[sid] = nowMs()
+        deletedTagIds.removeValue(forKey: sid)
         persistAndRefresh()
     }
 
     func deleteSecondaryTag(_ id: UUID) {
         secondaryTags.removeAll { $0.id == id }
+        deletedTagIds[id.uuidString] = nowMs()
         persistAndRefresh()
     }
 
-    // MARK: - Google Calendar / EventKit Event CRUD
+    // MARK: - Local / NAS Events CRUD
 
-    func saveCalendarEvent(
+    func saveLocalEvent(
         existingId: String?,
-        calendarId: String,
         title: String,
         notes: String,
         location: String,
         startDate: Date,
         endDate: Date,
         isAllDay: Bool,
+        colorHex: UInt32,
         reminderMinutes: Int?
     ) {
-        let saved = eventKit.upsertEvent(
-            existingIdentifier: existingId,
-            calendarId: calendarId,
+        let sid = existingId ?? UUID().uuidString
+        eventsById[sid] = LocalNasEvent(
+            id: sid,
             title: title,
             notes: notes,
             location: location,
             startDate: startDate,
             endDate: endDate,
             isAllDay: isAllDay,
-            reminderMinutes: reminderMinutes
+            colorHex: colorHex,
+            reminderMinutes: reminderMinutes,
+            updatedAt: nowMs(),
+            deleted: false
         )
-        refreshAll()
-        WidgetCenter.shared.reloadAllTimelines()
-        showToast(saved != nil ? (existingId == nil ? "Event added to calendar" : "Event updated") : "Could not save event")
+        persistAndRefresh()
+        showToast(existingId == nil ? "Event saved" : "Event updated")
     }
 
-    func deleteCalendarEvent(id: String) {
-        let ok = eventKit.deleteEvent(identifier: id)
-        refreshAll()
-        WidgetCenter.shared.reloadAllTimelines()
-        showToast(ok ? "Event deleted" : "Could not delete event")
+    func deleteLocalEvent(id: String) {
+        guard var ev = eventsById[id] else { return }
+        ev.deleted = true
+        ev.updatedAt = nowMs()
+        eventsById[id] = ev
+        persistAndRefresh()
+        showToast("Event deleted")
     }
 
     // MARK: - Preferences
@@ -515,28 +694,6 @@ final class CalendarStore: ObservableObject {
         persistAndRefresh()
     }
 
-    func setAutoMatch(_ enabled: Bool) {
-        preferences.autoMatchCalendarEvents = enabled
-        persistAndRefresh()
-    }
-
-    func setTargetSyncCalendar(_ id: String?) {
-        preferences.targetSyncCalendarId = id
-        persistAndRefresh()
-    }
-
-    func toggleCalendarVisibility(_ id: String) {
-        let allIds = Set(deviceCalendars.map(\.id))
-        var current = preferences.visibleCalendarIds ?? allIds
-        if current.contains(id) {
-            current.remove(id)
-        } else {
-            current.insert(id)
-        }
-        preferences.visibleCalendarIds = current
-        persistAndRefresh()
-    }
-
     func dismissOnboarding() {
         preferences.onboardingDismissed = true
         persistAndRefresh()
@@ -544,18 +701,64 @@ final class CalendarStore: ObservableObject {
 
     // MARK: - Helpers
 
-    private func persistAndRefresh() {
+    private func persistOnly() {
         localStore.save(
             ShiftCalSnapshot(
                 presets: presets,
                 assignments: assignmentsByKey,
                 secondaryTags: secondaryTags,
-                preferences: preferences
+                preferences: preferences,
+                events: Array(eventsById.values),
+                nasConfig: nasConfig,
+                presetUpdatedAt: presetUpdatedAt,
+                deletedPresetIds: deletedPresetIds,
+                tagUpdatedAt: tagUpdatedAt,
+                deletedTagIds: deletedTagIds,
+                assignmentUpdatedAt: assignmentUpdatedAt,
+                deletedAssignmentDays: deletedAssignmentDays
             )
         )
+    }
+
+    private func persistAndRefresh() {
+        persistOnly()
         rebuildSchedules()
+        refreshSyncStatus()
         WidgetCenter.shared.reloadAllTimelines()
         scheduleRemindersAsync()
+        scheduleDebouncedAutoSync()
+    }
+
+    private func scheduleDebouncedAutoSync() {
+        guard nasConfig.isConfigured && nasConfig.autoSync else { return }
+        autoSyncTask?.cancel()
+        autoSyncTask = Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            await syncWithNas(silent: true)
+        }
+    }
+
+    private func countPendingChanges() -> Int {
+        guard nasConfig.isConfigured else { return 0 }
+        let since = nasConfig.lastSyncAt
+        let p = presetUpdatedAt.values.filter { $0 > since }.count + deletedPresetIds.values.filter { $0 > since }.count
+        let t = tagUpdatedAt.values.filter { $0 > since }.count + deletedTagIds.values.filter { $0 > since }.count
+        let a = assignmentUpdatedAt.values.filter { $0 > since }.count + deletedAssignmentDays.values.filter { $0 > since }.count
+        let e = eventsById.values.filter { $0.updatedAt > since }.count
+        return p + t + a + e
+    }
+
+    private func refreshSyncStatus() {
+        if !nasConfig.isConfigured {
+            nasSyncStatus = NasSyncStatus(state: .notConfigured, lastSyncAt: 0, pendingChanges: 0, message: "Offline only")
+        } else {
+            nasSyncStatus.lastSyncAt = nasConfig.lastSyncAt
+            nasSyncStatus.pendingChanges = countPendingChanges()
+            if nasSyncStatus.state == .notConfigured {
+                nasSyncStatus.state = .offline
+            }
+        }
     }
 
     private func bufferedDays() -> [CalendarDay] {
@@ -586,64 +789,75 @@ final class CalendarStore: ObservableObject {
         return result
     }
 
+    private func activeCalendarEvents() -> [CalendarEventItem] {
+        eventsById.values
+            .filter { !$0.deleted }
+            .map {
+                CalendarEventItem(
+                    id: $0.id,
+                    calendarId: "nas",
+                    calendarName: nasConfig.serverName.isEmpty ? "CalendarS NAS" : nasConfig.serverName,
+                    sourceTitle: "Local / NAS",
+                    title: $0.title,
+                    notes: $0.notes,
+                    location: $0.location,
+                    startDate: $0.startDate,
+                    endDate: $0.endDate,
+                    isAllDay: $0.isAllDay,
+                    colorHex: $0.colorHex,
+                    reminderMinutes: $0.reminderMinutes
+                )
+            }
+    }
+
     private func rebuildSchedules() {
         let days = bufferedDays()
-        guard let minDay = days.min(), let maxDay = days.max() else {
-            schedules = [:]
-            return
-        }
-        let start = minDay.addingDays(-2).toDate()
-        let end = maxDay.addingDays(2).toDate()
-        let events = eventKit.fetchEvents(
-            from: start,
-            to: end,
-            visibleCalendarIds: preferences.visibleCalendarIds
-        )
         schedules = ShiftScheduleMerger.buildSchedules(
             days: days,
             presets: presets,
             assignments: Array(assignmentsByKey.values),
-            calendarEvents: events,
-            autoMatchEnabled: preferences.autoMatchCalendarEvents
+            calendarEvents: activeCalendarEvents(),
+            autoMatchEnabled: false
         )
     }
 
     private func scheduleRemindersAsync() {
         let today = CalendarDay.today
         let upcomingDays = (0..<14).map { today.addingDays($0) }
-        let events = eventKit.fetchEvents(
-            from: today.addingDays(-1).toDate(),
-            to: today.addingDays(15).toDate(),
-            visibleCalendarIds: preferences.visibleCalendarIds
-        )
         let upcomingSchedules = ShiftScheduleMerger.buildSchedules(
             days: upcomingDays,
             presets: presets,
             assignments: Array(assignmentsByKey.values),
-            calendarEvents: events,
-            autoMatchEnabled: preferences.autoMatchCalendarEvents
+            calendarEvents: activeCalendarEvents(),
+            autoMatchEnabled: false
         )
         Task {
             await ReminderScheduler.rescheduleUpcoming(schedules: upcomingSchedules)
         }
     }
 
-    private func resolveTargetSyncCalendarId() -> String? {
-        guard hasCalendarAccess else { return nil }
-        let writable = deviceCalendars.filter(\.allowsModifications)
-        guard !writable.isEmpty else { return nil }
-        if let chosen = preferences.targetSyncCalendarId,
-           writable.contains(where: { $0.id == chosen }) {
-            return chosen
-        }
-        return writable.first(where: \.isDefault)?.id ?? writable.first?.id
+    private func epochDay(for day: CalendarDay) -> Int64 {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        var comps = DateComponents()
+        comps.year = day.year
+        comps.month = day.month
+        comps.day = day.day
+        let d = cal.date(from: comps) ?? Date()
+        return Int64(floor(d.timeIntervalSince1970 / 86400.0))
     }
 
-    private func buildShiftNotes(shortCode: String, tag: String?, notes: String) -> String {
-        var parts = ["CalendarS [\(shortCode)]"]
-        if let tag, !tag.isEmpty { parts.append("Tag: \(tag)") }
-        if !notes.isEmpty { parts.append(notes) }
-        return parts.joined(separator: "\n")
+    private func dayFromEpochDay(_ epochDay: Int64) -> CalendarDay {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let d = Date(timeIntervalSince1970: Double(epochDay) * 86400.0)
+        return CalendarDay(date: d, calendar: cal)
+    }
+
+    private func parseDayKey(_ key: String) -> CalendarDay? {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return CalendarDay(year: parts[0], month: parts[1], day: parts[2])
     }
 
     private func showToast(_ msg: String) {

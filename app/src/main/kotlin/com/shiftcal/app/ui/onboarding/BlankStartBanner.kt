@@ -12,7 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,9 +29,9 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun BlankStartSetupBanner(
     hasPresets: Boolean,
-    hasCalendarPermission: Boolean,
+    isNasConfigured: Boolean,
     onCreateFirstPreset: () -> Unit,
-    onConnectGoogleCalendar: () -> Unit,
+    onConnectNas: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -64,9 +64,9 @@ fun BlankStartSetupBanner(
 
             Text(
                 text = if (!hasPresets) {
-                    "Start clean — create your first shift preset (name, hours, pastel color), then tap the paintbrush to stamp dates in seconds."
+                    "Start clean — create your first shift preset (name, hours, pastel color), then tap the paintbrush to stamp dates. Everything saves locally and syncs privately to your NAS."
                 } else {
-                    "Connect your phone's Google Calendar so all your events appear as color-coded tabs under each date."
+                    "Connect your self-hosted CalendarS NAS server to sync shifts and events automatically over your local network."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -80,11 +80,11 @@ fun BlankStartSetupBanner(
                         Text("Create Shift")
                     }
                 }
-                if (!hasCalendarPermission) {
-                    OutlinedButton(onClick = onConnectGoogleCalendar) {
-                        Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                if (!isNasConfigured) {
+                    OutlinedButton(onClick = onConnectNas) {
+                        Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Sync Google Calendar")
+                        Text("Connect NAS")
                     }
                 }
             }

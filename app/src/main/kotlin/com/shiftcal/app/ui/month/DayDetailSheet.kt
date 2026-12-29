@@ -70,7 +70,6 @@ fun DayDetailSheet(
     schedule: DaySchedule,
     presets: List<ShiftPreset>,
     secondaryTags: List<SecondaryTag>,
-    hasCalendarPermission: Boolean,
     onDismiss: () -> Unit,
     onAssignPreset: (ShiftPreset) -> Unit,
     onOpenCustomShift: () -> Unit,
@@ -82,7 +81,6 @@ fun DayDetailSheet(
     onAddEventClick: () -> Unit,
     onEditEventClick: (CalendarEvent) -> Unit,
     onDeleteEventClick: (CalendarEvent) -> Unit,
-    onRequestCalendarPermission: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isDark = LocalShiftCalDarkTheme.current
@@ -384,31 +382,7 @@ fun DayDetailSheet(
                 fontWeight = FontWeight.Bold,
             )
 
-            if (!hasCalendarPermission) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "Connect Google Calendar",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "Grant Calendar access to view and sync all your Google Calendar events right under each date.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedButton(onClick = onRequestCalendarPermission) {
-                            Text("Grant Calendar Permission")
-                        }
-                    }
-                }
-            } else if (schedule.events.isEmpty()) {
+            if (schedule.events.isEmpty()) {
                 Text(
                     text = "No events scheduled for this day.",
                     style = MaterialTheme.typography.bodyMedium,

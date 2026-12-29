@@ -1,24 +1,37 @@
-# CalendarS (Android & iOS)
+# CalendarS (Android, iOS & Self-Hosted NAS Server)
 
-A shift-first native calendar app for **Android (Kotlin + Jetpack Compose)** and **iOS (Swift + SwiftUI + EventKit + WidgetKit)** that colors each day by your shift, stacks color-coded Google Calendar event tabs underneath, and syncs two-way offline-first.
+A private, **100% self-hosted**, shift-first calendar suite for **Android (Kotlin + Jetpack Compose)**, **iOS (Swift + SwiftUI + WidgetKit)**, and your own **NAS (Docker + SQLite + Web UI)**. Zero Google account required — all shifts, presets, secondary tags, notes, and events save locally offline on your devices and sync directly to your NAS when on your local network (or over Tailscale / WireGuard / HTTPS).
 
-## Features (Android & iOS)
+## Features
 
-- **Glanceable iOS-Inspired Monthly View**: Centered dates (`15sp/pt`), full-cell soft pastel shift fills tuned for Light & Dark themes, centered shift capsules with overnight `☾` & next-morning continuation cues (`→09:00`), optional secondary tags (`OC`, `OT`, or custom), stacked centered color-coded Google Calendar event pills, and an airy hairline grid.
-- **One-Handed Navigation & Swipes**: Today's Day & Date pill in the top bar (tap anytime to jump to Today), `< Month Year >` navigation docked cleanly at the bottom, plus horizontal swipe gestures (swipe left → next Month/Week/Day, swipe right → previous).
-- **Tap-to-Paint Shift Mode**: Pick a saved shift preset, secondary tag, or eraser and tap dates rapidly to schedule an entire month in seconds, with multi-step Undo.
-- **Per-Day Presets & Custom Ad-Hoc Shifts**: Tap any day to open the Day Detail Sheet to switch presets, attach secondary tags, create one-off custom shifts, or manage events.
-- **Two-Way Google Calendar Sync & Auto-Matching**:
-  - **Android**: Uses Android's built-in Calendar Provider (`CalendarContract`) with live `ContentObserver` updates.
-  - **iOS**: Uses Apple's **EventKit (`EKEventStore`)**, automatically syncing two-way with every Google account added in *iPhone Settings → Apps → Calendar → Calendar Accounts* (zero OAuth setup).
-  - Automatically matches incoming Google Calendar events to your shift presets by name or custom keywords and deduplicates them from event tabs.
-- **Week & Day 24-Hour Timelines**: Shaded shift background bands (including overnight wrap-around into the next morning), foreground event blocks, and live current-time line.
-- **Home Screen Widgets & Smart Reminders**:
-  - **Android**: Jetpack Glance Month Grid & Upcoming Shifts widgets, `AlarmManager` shift reminders, and a dynamic day-and-date launcher icon (`MON`–`SUN` × `1`–`31`) named **CalendarS**.
-  - **iOS**: WidgetKit **CalendarS Today** (live weekday/date tile auto-updating at midnight), **CalendarS Month Grid**, and **CalendarS Upcoming** widgets plus `UNUserNotificationCenter` shift reminders.
-- **Light, Dark & Follow System Themes**: Switch themes in **Settings → Display**.
+- **100% Private Self-Hosted NAS Sync (`server/`)**:
+  - Tiny multi-arch Docker container (`python:3.12-alpine`, zero external dependencies, single SQLite WAL database).
+  - Passphrase device pairing + persistent 256-bit Bearer sync token.
+  - True **offline-first** two-way Last-Write-Wins (LWW) + delete-tombstone sync: edit anytime away from home; automatically syncs when your NAS is reachable on home Wi-Fi or VPN.
+  - Built-in **Web UI** (`http://<nas-ip>:8787`) with Month Grid, Paint Mode, Shift Presets, and Events.
+  - Optional read-only **iCalendar (`.ics`) feed** (`/api/calendar.ics?token=...`).
+- **Glanceable Monthly View**: Rounded month cards, JetBrains Mono headers, Apple Liquid Glass capsule switcher (`Month | Week | Day`), darker shaded weekday row, full-cell pastel shift fills, overnight `☾` + next-morning `→09:00` spillover cues, secondary tags, and stacked color-coded event pills.
+- **Smooth Finger-Tracking Paging**:
+  - **Month View**: Vertical card-to-card paging (`VerticalPager` / SwiftUI paging).
+  - **Week & Day Views**: Horizontal card-to-card paging with synchronized 24-hour vertical hour scroll.
+- **Tap-to-Paint Shift Mode**: Rapidly stamp shift presets, secondary tags, or erase days across an entire month with multi-step Undo.
+- **Home Screen Widgets, Smart Reminders & Dynamic Icon**:
+  - **Android**: Jetpack Glance widgets, `AlarmManager` shift reminders, and 217 clean dynamic day-and-date adaptive launcher icons (`MON`–`SUN` × `1`–`31`).
+  - **iOS**: WidgetKit Today, Month Grid, and Upcoming widgets + local shift notifications.
+- **Light, Dark & Follow System Themes**.
 
 ---
+
+## Hosting the NAS Server (`server/`)
+
+```bash
+cd server
+cp .env.example .env
+# Edit .env and set your own CALENDARS_PASSPHRASE
+docker compose up -d --build
+```
+
+Then open `http://<YOUR-NAS-IP>:8787` in your browser, or pair directly in **CalendarS → Settings → Self-Hosted NAS Sync**. See [`server/README.md`](server/README.md) for backup and Tailscale / reverse-proxy tips.
 
 ## Building Android
 
@@ -28,18 +41,13 @@ Requires **JDK 17** and **Android SDK 36** (`minSdk 26`, `targetSdk 36`, compati
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-Debug APK output: `app/build/outputs/apk/debug/app-debug.apk` (or download from [Releases](https://github.com/ashwanikoul/CalendarS/releases)).
+Debug APK output: `app/build/outputs/apk/debug/app-debug.apk` (or download from [Releases](https://github.com/ashwanikoul/CalendarS/releases)). Upgrading from v1.x preserves all existing shifts and presets via `MIGRATION_1_2` and syncs them automatically when you pair with your NAS.
 
 ## Building iOS (`ios/`)
 
 Requires **Xcode 16+** (iOS 17+ target) and **XcodeGen** (`brew install xcodegen`):
 
 ```bash
-# Run core domain unit tests
 swift test --package-path ios/ShiftCalCore
-
-# Generate Xcode project and open in Xcode
 cd ios && xcodegen generate && open CalendarS.xcodeproj
 ```
-
-Select your Apple ID under **Signing & Capabilities** for both the `CalendarS` and `CalendarSWidgets` targets, then press **Run** to install onto your iPhone or Simulator.

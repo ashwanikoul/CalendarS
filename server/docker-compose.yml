@@ -1,0 +1,16 @@
+services:
+  calendars:
+    build: .
+    container_name: calendars-nas
+    restart: unless-stopped
+    ports:
+      - "${CALENDARS_PORT:-8787}:8787"
+    environment:
+      # Required: choose a strong passphrase used to pair your phones and sign into the Web UI
+      CALENDARS_PASSPHRASE: "${CALENDARS_PASSPHRASE:-change-me-please}"
+      CALENDARS_SERVER_NAME: "${CALENDARS_SERVER_NAME:-CalendarS NAS}"
+      # Optional: pin a custom sync token (leave empty to auto-generate and persist in SQLite)
+      CALENDARS_SYNC_TOKEN: "${CALENDARS_SYNC_TOKEN:-}"
+      TZ: "${TZ:-UTC}"
+    volumes:
+      - ./data:/data

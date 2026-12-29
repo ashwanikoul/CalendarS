@@ -175,22 +175,6 @@ fun ShiftPresetEditorDialog(
                         }
                     }
                 }
-
-                ToggleRow(
-                    title = "Sync to Google Calendar",
-                    subtitle = "Writes shifts to your chosen Google Calendar",
-                    checked = syncToCalendar,
-                    onCheckedChange = { syncToCalendar = it },
-                )
-
-                OutlinedTextField(
-                    value = keywordsText,
-                    onValueChange = { keywordsText = it },
-                    label = { Text("Auto-match Keywords") },
-                    placeholder = { Text("Optional, e.g. Night Duty, N-Shift") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
         },
         confirmButton = {
@@ -198,7 +182,6 @@ fun ShiftPresetEditorDialog(
                 enabled = name.isNotBlank(),
                 onClick = {
                     val finalCode = shortCode.ifBlank { name.trim().take(3).uppercase() }
-                    val keywords = keywordsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     onSave(
                         ShiftPreset(
                             id = initialPreset?.id ?: 0L,
@@ -211,8 +194,8 @@ fun ShiftPresetEditorDialog(
                             isOvernight = !isAllDay && isOvernight,
                             reminderEnabled = reminderEnabled,
                             reminderMinutesBefore = reminderMinutes,
-                            syncToCalendar = syncToCalendar,
-                            matchKeywords = keywords,
+                            syncToCalendar = true,
+                            matchKeywords = emptyList(),
                             sortOrder = initialPreset?.sortOrder ?: 0,
                         ),
                     )
@@ -312,7 +295,6 @@ fun CustomShiftDialog(
                     label = { Text("Notes (optional)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                ToggleRow("Sync to Google Calendar", null, syncToCalendar) { syncToCalendar = it }
                 ToggleRow("Reminder (60 min before)", null, reminderEnabled) { reminderEnabled = it }
             }
         },
@@ -329,7 +311,7 @@ fun CustomShiftDialog(
                         isAllDay,
                         !isAllDay && isOvernight,
                         notes.trim(),
-                        syncToCalendar,
+                        true,
                         reminderEnabled,
                         60,
                     )
@@ -413,18 +395,17 @@ fun SecondaryTagDialog(
 fun EventEditorDialog(
     date: LocalDate,
     existingEvent: CalendarEvent?,
-    writableCalendars: List<DeviceCalendar>,
     onDismiss: () -> Unit,
     onDelete: ((Long) -> Unit)? = null,
     onSave: (
         existingEventId: Long?,
-        calendarId: Long,
         title: String,
         description: String,
         location: String,
         startMillis: Long,
         endMillis: Long,
         isAllDay: Boolean,
+        colorArgb: Long,
         reminderMinutes: Int?,
     ) -> Unit,
 ) {
@@ -449,14 +430,7 @@ fun EventEditorDialog(
     var startMinute by remember { mutableIntStateOf(initStartMinute) }
     var endMinute by remember { mutableIntStateOf(initEndMinute) }
     var reminderMinutes by remember { mutableStateOf<Int?>(existingEvent?.reminderMinutes ?: 15) }
-    var selectedCalId by remember {
-        mutableLongStateOf(
-            existingEvent?.calendarId
-                ?: writableCalendars.firstOrNull { it.isPrimary }?.id
-                ?: writableCalendars.firstOrNull()?.id
-                ?: -1L,
-        )
-    }
+    var colorArgb by remember { mutableLongStateOf(existingEvent?.colorArgb ?: ShiftPalette.options.first().argb) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -472,44 +446,18 @@ fun EventEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (writableCalendars.isEmpty()) {
-                    Text(
-                        text = "No writable Google Calendars found on this device. Make sure Calendar permission is granted and a Google account is signed in.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                } else {
-                    Text("Calendar", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        writableCalendars.forEach { cal ->
-                            FilterChip(
-                                selected = cal.id == selectedCalId,
-                                onClick = { selectedCalId = cal.id },
-                                label = { Text(cal.displayName, maxLines = 1) },
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(ShiftPalette.colorFromArgb(cal.colorArgb)),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Event Title") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                Text("Event Color", style = MaterialTheme.typography.labelLarge)
+                ColorSwatchGrid(
+                    selectedArgb = colorArgb,
+                    options = ShiftPalette.options.map { it.argb },
+                    onSelect = { colorArgb = it },
                 )
                 ToggleRow("All-day event", null, isAllDay) { isAllDay = it }
                 if (!isAllDay) {
@@ -557,7 +505,7 @@ fun EventEditorDialog(
         },
         confirmButton = {
             Button(
-                enabled = title.isNotBlank() && selectedCalId > 0L,
+                enabled = title.isNotBlank(),
                 onClick = {
                     val (startMs, endMs) = if (isAllDay) {
                         effectiveDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() to
@@ -570,13 +518,13 @@ fun EventEditorDialog(
                     }
                     onSave(
                         existingEvent?.eventId,
-                        selectedCalId,
                         title.trim(),
                         description.trim(),
                         location.trim(),
                         startMs,
                         endMs,
                         isAllDay,
+                        colorArgb,
                         reminderMinutes,
                     )
                 },

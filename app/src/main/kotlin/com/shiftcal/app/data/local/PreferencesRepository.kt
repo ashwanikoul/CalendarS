@@ -30,6 +30,11 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_MATCH_CALENDAR_EVENTS = booleanPreferencesKey("auto_match_calendar_events")
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val NAS_SERVER_URL = stringPreferencesKey("nas_server_url")
+        val NAS_SYNC_TOKEN = stringPreferencesKey("nas_sync_token")
+        val NAS_SERVER_NAME = stringPreferencesKey("nas_server_name")
+        val NAS_AUTO_SYNC = booleanPreferencesKey("nas_auto_sync")
+        val NAS_LAST_SYNC_AT = longPreferencesKey("nas_last_sync_at")
     }
 
     val preferences: Flow<AppPreferences> = context.shiftCalDataStore.data.map { prefs ->
@@ -49,9 +54,14 @@ class PreferencesRepository(private val context: Context) {
             visibleCalendarIds = visibleIds,
             targetSyncCalendarId = prefs[Keys.TARGET_SYNC_CALENDAR_ID],
             onboardingDismissed = prefs[Keys.ONBOARDING_DISMISSED] ?: false,
-            autoMatchCalendarEvents = prefs[Keys.AUTO_MATCH_CALENDAR_EVENTS] ?: true,
+            autoMatchCalendarEvents = prefs[Keys.AUTO_MATCH_CALENDAR_EVENTS] ?: false,
             useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
             themeMode = themeMode,
+            nasServerUrl = prefs[Keys.NAS_SERVER_URL] ?: "",
+            nasSyncToken = prefs[Keys.NAS_SYNC_TOKEN] ?: "",
+            nasServerName = prefs[Keys.NAS_SERVER_NAME] ?: "",
+            nasAutoSync = prefs[Keys.NAS_AUTO_SYNC] ?: true,
+            nasLastSyncAt = prefs[Keys.NAS_LAST_SYNC_AT] ?: 0L,
         )
     }
 
@@ -92,5 +102,31 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.shiftCalDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun saveNasCredentials(serverUrl: String, syncToken: String, serverName: String) {
+        context.shiftCalDataStore.edit {
+            it[Keys.NAS_SERVER_URL] = serverUrl
+            it[Keys.NAS_SYNC_TOKEN] = syncToken
+            it[Keys.NAS_SERVER_NAME] = serverName
+            it[Keys.NAS_LAST_SYNC_AT] = 0L
+        }
+    }
+
+    suspend fun clearNasCredentials() {
+        context.shiftCalDataStore.edit {
+            it.remove(Keys.NAS_SERVER_URL)
+            it.remove(Keys.NAS_SYNC_TOKEN)
+            it.remove(Keys.NAS_SERVER_NAME)
+            it.remove(Keys.NAS_LAST_SYNC_AT)
+        }
+    }
+
+    suspend fun setNasAutoSync(enabled: Boolean) {
+        context.shiftCalDataStore.edit { it[Keys.NAS_AUTO_SYNC] = enabled }
+    }
+
+    suspend fun setNasLastSyncAt(timestampMillis: Long) {
+        context.shiftCalDataStore.edit { it[Keys.NAS_LAST_SYNC_AT] = timestampMillis }
     }
 }

@@ -151,15 +151,38 @@ enum class ThemeMode {
     DARK,
 }
 
+enum class NasConnectionState {
+    NOT_CONFIGURED,
+    SYNCING,
+    SYNCED,
+    OFFLINE,
+    AUTH_ERROR,
+}
+
+data class NasSyncStatus(
+    val state: NasConnectionState = NasConnectionState.NOT_CONFIGURED,
+    val lastSyncAt: Long = 0L,
+    val pendingChanges: Int = 0,
+    val message: String = "",
+)
+
 data class AppPreferences(
     val weekStartDay: DayOfWeek = DayOfWeek.MONDAY,
-    val visibleCalendarIds: Set<Long>? = null, // null means show all calendars
+    val visibleCalendarIds: Set<Long>? = null,
     val targetSyncCalendarId: Long? = null,
     val onboardingDismissed: Boolean = false,
-    val autoMatchCalendarEvents: Boolean = true,
+    val autoMatchCalendarEvents: Boolean = false,
     val useDynamicColor: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-)
+    val nasServerUrl: String = "",
+    val nasSyncToken: String = "",
+    val nasServerName: String = "",
+    val nasAutoSync: Boolean = true,
+    val nasLastSyncAt: Long = 0L,
+) {
+    val isNasConfigured: Boolean
+        get() = nasServerUrl.isNotBlank() && nasSyncToken.isNotBlank()
+}
 
 object ShiftTimeUtils {
     fun formatMinute(minute: Int): String {

@@ -8,11 +8,79 @@ struct SettingsView: View {
     let onAddTag: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var serverUrlInput: String = ""
+    @State private var passphraseInput: String = ""
 
     var body: some View {
         NavigationStack {
             Form {
-                // 1. Shift Presets
+                // 1. Self-Hosted NAS Sync
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: statusIcon)
+                            .foregroundStyle(statusColor)
+                            .font(.title3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(statusTitle)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(statusColor)
+                            Text(statusSubtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+
+                    if store.nasConfig.isConfigured && store.nasSyncStatus.state != .authError {
+                        HStack(spacing: 10) {
+                            Button {
+                                Task { await store.syncWithNas(silent: false) }
+                            } label: {
+                                Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(store.nasSyncStatus.state == .syncing)
+
+                            Button(role: .destructive) {
+                                store.disconnectNas()
+                            } label: {
+                                Text("Disconnect")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+
+                        Toggle(
+                            "Auto-sync on local network",
+                            isOn: Binding(
+                                get: { store.nasConfig.autoSync },
+                                set: { store.setNasAutoSync($0) }
+                            )
+                        )
+                    } else {
+                        TextField("NAS URL (e.g. http://192.168.1.50:8787)", text: $serverUrlInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Passphrase", text: $passphraseInput)
+                        Button {
+                            store.pairWithNas(serverUrl: serverUrlInput, passphrase: passphraseInput)
+                            passphraseInput = ""
+                        } label: {
+                            Label("Connect & Sync", systemImage: "externaldrive.connected.to.line.below")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(
+                            serverUrlInput.trimmingCharacters(in: .whitespaces).isEmpty ||
+                            passphraseInput.trimmingCharacters(in: .whitespaces).isEmpty ||
+                            store.nasSyncStatus.state == .syncing
+                        )
+                    }
+                } header: {
+                    Text("Self-Hosted NAS Sync")
+                } footer: {
+                    Text("All shifts and events save offline on your iPhone and sync directly to your NAS when on local Wi-Fi or Tailscale. No Google account required.")
+                }
+
+                // 2. Shift Presets
                 Section {
                     if store.presets.isEmpty {
                         Text("No shift presets yet. Tap Add Shift Preset to create your own (e.g. Early, Late, Night, Day Off).")
@@ -58,7 +126,7 @@ struct SettingsView: View {
                     Text("Shift Presets")
                 }
 
-                // 2. Secondary Tags
+                // 3. Secondary Tags
                 Section {
                     if store.secondaryTags.isEmpty {
                         Text("Optional extra labels you can layer on top of any shift (e.g. On-Call, Overtime).")
@@ -88,80 +156,7 @@ struct SettingsView: View {
                     Text("Secondary Tags")
                 }
 
-                // 3. Google Calendar Sync (EventKit)
-                Section {
-                    if !store.hasCalendarAccess {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Calendar access not granted")
-                                .font(.subheadline.weight(.semibold))
-                            Text("Grant access to sync two-way with every Google Calendar account signed into your iPhone.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Button("Connect Apple & Google Calendars") {
-                                store.requestCalendarAndNotificationAccess()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        }
-                        .padding(.vertical, 4)
-                    } else {
-                        Toggle(
-                            "Auto-match shift events",
-                            isOn: Binding(
-                                get: { store.preferences.autoMatchCalendarEvents },
-                                set: { store.setAutoMatch($0) }
-                            )
-                        )
-
-                        let writable = store.deviceCalendars.filter(\.allowsModifications)
-                        if !writable.isEmpty {
-                            Picker(
-                                "Target Calendar for Shifts",
-                                selection: Binding(
-                                    get: {
-                                        store.preferences.targetSyncCalendarId
-                                            ?? writable.first(where: \.isDefault)?.id
-                                            ?? writable.first?.id
-                                            ?? ""
-                                    },
-                                    set: { store.setTargetSyncCalendar($0) }
-                                )
-                            ) {
-                                ForEach(writable) { cal in
-                                    Text(cal.sourceTitle.isEmpty ? cal.title : "\(cal.title) (\(cal.sourceTitle))")
-                                        .tag(cal.id)
-                                }
-                            }
-                        }
-
-                        ForEach(store.deviceCalendars) { cal in
-                            let isVisible = store.preferences.visibleCalendarIds == nil
-                                || store.preferences.visibleCalendarIds!.contains(cal.id)
-                            Toggle(
-                                isOn: Binding(
-                                    get: { isVisible },
-                                    set: { _ in store.toggleCalendarVisibility(cal.id) }
-                                )
-                            ) {
-                                HStack(spacing: 8) {
-                                    Circle().fill(Color(argb: cal.colorHex)).frame(width: 10, height: 10)
-                                    VStack(alignment: .leading) {
-                                        Text(cal.title).font(.subheadline)
-                                        if !cal.sourceTitle.isEmpty {
-                                            Text(cal.sourceTitle).font(.caption2).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Google Calendar Sync")
-                } footer: {
-                    Text("Add your Google account in iPhone Settings → Apps → Calendar → Calendar Accounts for automatic two-way offline sync.")
-                }
-
-                // 4. Display Preferences (Theme & Week Start)
+                // 4. Display Preferences
                 Section("Display") {
                     Picker(
                         "Theme",
@@ -196,12 +191,62 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .onAppear {
+                serverUrlInput = store.nasConfig.serverUrl
+            }
         }
+    }
+
+    private var statusIcon: String {
+        switch store.nasSyncStatus.state {
+        case .synced: return "checkmark.icloud.fill"
+        case .syncing: return "arrow.triangle.2.circlepath.circle.fill"
+        case .offline: return "icloud.slash"
+        case .authError: return "exclamationmark.triangle.fill"
+        case .notConfigured: return "externaldrive"
+        }
+    }
+
+    private var statusColor: Color {
+        switch store.nasSyncStatus.state {
+        case .synced, .syncing: return .accentColor
+        case .authError: return .red
+        case .offline, .notConfigured: return .secondary
+        }
+    }
+
+    private var statusTitle: String {
+        switch store.nasSyncStatus.state {
+        case .synced:
+            return store.nasConfig.serverName.isEmpty ? "Synced with NAS" : "Synced · \(store.nasConfig.serverName)"
+        case .syncing:
+            return "Syncing with NAS…"
+        case .offline:
+            return store.nasSyncStatus.pendingChanges > 0
+                ? "Offline · \(store.nasSyncStatus.pendingChanges) pending"
+                : "Offline · saved locally"
+        case .authError:
+            return store.nasSyncStatus.message
+        case .notConfigured:
+            return "Offline only (no NAS connected)"
+        }
+    }
+
+    private var statusSubtitle: String {
+        if store.nasConfig.isConfigured {
+            if store.nasConfig.lastSyncAt > 0 {
+                let d = Date(timeIntervalSince1970: Double(store.nasConfig.lastSyncAt) / 1000.0)
+                let fmt = DateFormatter()
+                fmt.dateFormat = "d MMM, HH:mm"
+                return "Last synced \(fmt.string(from: d)) · \(store.nasConfig.serverUrl)"
+            }
+            return store.nasConfig.serverUrl
+        }
+        return "Pair with your CalendarS Docker container to sync."
     }
 
     private func presetSubtitle(_ preset: ShiftPreset) -> String {
         var parts = [preset.formattedTimeRange]
-        if preset.syncToCalendar { parts.append("Syncs") }
         if preset.reminderEnabled { parts.append("Alert \(preset.reminderMinutesBefore)m") }
         return parts.joined(separator: " · ")
     }

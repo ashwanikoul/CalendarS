@@ -7,7 +7,8 @@ import com.shiftcal.app.data.repository.ScheduleRepository
 import com.shiftcal.app.domain.model.AppPreferences
 import com.shiftcal.app.domain.model.CalendarViewMode
 import com.shiftcal.app.domain.model.DaySchedule
-import com.shiftcal.app.domain.model.DeviceCalendar
+import com.shiftcal.app.domain.model.NasConnectionState
+import com.shiftcal.app.domain.model.NasSyncStatus
 import com.shiftcal.app.domain.model.PaintBrush
 import com.shiftcal.app.domain.model.PaintUndoEntry
 import com.shiftcal.app.domain.model.SecondaryTag
@@ -15,6 +16,8 @@ import com.shiftcal.app.domain.model.ShiftPreset
 import com.shiftcal.app.domain.model.ShiftTimeUtils
 import com.shiftcal.app.domain.model.ThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +29,7 @@ import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.temporal.ChronoUnit
 
 data class CalendarUiState(
     val displayedMonth: YearMonth = YearMonth.now(),
@@ -34,12 +38,11 @@ data class CalendarUiState(
     val preferences: AppPreferences = AppPreferences(),
     val presets: List<ShiftPreset> = emptyList(),
     val secondaryTags: List<SecondaryTag> = emptyList(),
-    val deviceCalendars: List<DeviceCalendar> = emptyList(),
     val schedules: Map<LocalDate, DaySchedule> = emptyMap(),
+    val nasSyncStatus: NasSyncStatus = NasSyncStatus(),
     val isPaintMode: Boolean = false,
     val activeBrush: PaintBrush? = null,
     val undoStack: List<PaintUndoEntry> = emptyList(),
-    val hasCalendarPermission: Boolean = false,
     val isDaySheetOpen: Boolean = false,
     val snackbarMessage: String? = null,
 ) {
@@ -64,10 +67,10 @@ class CalendarViewModel(
     private val isPaintMode = MutableStateFlow(false)
     private val activeBrush = MutableStateFlow<PaintBrush?>(null)
     private val undoStack = MutableStateFlow<List<PaintUndoEntry>>(emptyList())
-    private val deviceCalendars = MutableStateFlow<List<DeviceCalendar>>(emptyList())
-    private val hasCalendarPermission = MutableStateFlow(repository.hasCalendarReadPermission())
     private val isDaySheetOpen = MutableStateFlow(false)
     private val snackbarMessage = MutableStateFlow<String?>(null)
+
+    private var debouncedSyncJob: Job? = null
 
     private data class ScheduleWindowKey(
         val startDate: LocalDate,
@@ -97,7 +100,7 @@ class CalendarViewModel(
     }.distinctUntilChanged()
 
     private val schedulesFlow = visibleWindowFlow.flatMapLatest { window ->
-        val count = java.time.temporal.ChronoUnit.DAYS.between(window.startDate, window.endDate).toInt() + 1
+        val count = ChronoUnit.DAYS.between(window.startDate, window.endDate).toInt() + 1
         val dates = List(count.coerceAtLeast(1)) { idx -> window.startDate.plusDays(idx.toLong()) }
         repository.observeSchedulesForDates(dates)
     }
@@ -106,10 +109,10 @@ class CalendarViewModel(
         repository.preferences,
         repository.presets,
         repository.secondaryTags,
-        deviceCalendars,
         schedulesFlow,
-    ) { prefs, presets, tags, calendars, schedules ->
-        CoreData(prefs, presets, tags, calendars, schedules)
+        repository.nasSyncStatus,
+    ) { prefs, presets, tags, schedules, nasStatus ->
+        CoreData(prefs, presets, tags, schedules, nasStatus)
     }
 
     private val navFlow = combine(
@@ -124,11 +127,10 @@ class CalendarViewModel(
 
     private val transientFlow = combine(
         undoStack,
-        hasCalendarPermission,
         isDaySheetOpen,
         snackbarMessage,
-    ) { undo, hasPerm, sheetOpen, snack ->
-        TransientState(undo, hasPerm, sheetOpen, snack)
+    ) { undo, sheetOpen, snack ->
+        TransientState(undo, sheetOpen, snack)
     }
 
     val uiState: StateFlow<CalendarUiState> = combine(
@@ -151,37 +153,97 @@ class CalendarViewModel(
             preferences = core.prefs,
             presets = core.presets,
             secondaryTags = core.tags,
-            deviceCalendars = core.calendars,
             schedules = core.schedules,
+            nasSyncStatus = core.nasStatus,
             isPaintMode = nav.paint,
             activeBrush = resolvedBrush,
             undoStack = transient.undo,
-            hasCalendarPermission = transient.hasPerm,
             isDaySheetOpen = transient.sheetOpen,
             snackbarMessage = transient.snack,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = CalendarUiState(hasCalendarPermission = repository.hasCalendarReadPermission()),
+        initialValue = CalendarUiState(),
     )
 
     init {
-        refreshCalendars()
-    }
-
-    fun onPermissionsUpdated() {
-        hasCalendarPermission.value = repository.hasCalendarReadPermission()
-        refreshCalendars()
-        repository.onPermissionsChanged()
-    }
-
-    fun refreshCalendars() {
         viewModelScope.launch {
-            hasCalendarPermission.value = repository.hasCalendarReadPermission()
-            deviceCalendars.value = repository.getDeviceCalendars()
+            repository.refreshPendingCount()
+            // Silently attempt initial LAN NAS sync on launch (stays offline quietly if away)
+            val prefs = uiState.value.preferences
+            if (prefs.isNasConfigured && prefs.nasAutoSync) {
+                repository.syncWithNas()
+            } else {
+                // Also check DataStore directly on cold start before StateFlow emits
+                repository.syncWithNas()
+            }
         }
     }
+
+    private fun scheduleDebouncedAutoSync() {
+        debouncedSyncJob?.cancel()
+        debouncedSyncJob = viewModelScope.launch {
+            delay(1_200L)
+            if (uiState.value.preferences.isNasConfigured && uiState.value.preferences.nasAutoSync) {
+                repository.syncWithNas()
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // NAS Sync actions
+    // -------------------------------------------------------------------------
+
+    fun onForegroundResume() {
+        viewModelScope.launch {
+            repository.refreshPendingCount()
+            if (uiState.value.preferences.isNasConfigured && uiState.value.preferences.nasAutoSync) {
+                repository.syncWithNas()
+            }
+        }
+    }
+
+    fun pairWithNas(serverUrl: String, passphrase: String) {
+        viewModelScope.launch {
+            val result = repository.pairWithNas(serverUrl, passphrase)
+            snackbarMessage.value = result.fold(
+                onSuccess = { it },
+                onFailure = { it.message ?: "Could not connect to NAS" },
+            )
+        }
+    }
+
+    fun syncNasNow() {
+        viewModelScope.launch {
+            val status = repository.syncWithNas(forceFull = false)
+            snackbarMessage.value = when (status.state) {
+                NasConnectionState.SYNCED -> status.message.ifBlank { "Synced with NAS" }
+                NasConnectionState.OFFLINE -> "NAS unreachable — saved locally (${status.pendingChanges} pending)"
+                NasConnectionState.AUTH_ERROR -> status.message
+                NasConnectionState.NOT_CONFIGURED -> "Connect your NAS in Settings to sync"
+                NasConnectionState.SYNCING -> null
+            }
+        }
+    }
+
+    fun disconnectNas() {
+        viewModelScope.launch {
+            repository.disconnectNas()
+            snackbarMessage.value = "Disconnected from NAS (local offline mode)"
+        }
+    }
+
+    fun setNasAutoSync(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setNasAutoSync(enabled)
+            if (enabled) repository.syncWithNas()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Navigation
+    // -------------------------------------------------------------------------
 
     fun setViewMode(mode: CalendarViewMode) {
         viewMode.value = mode
@@ -255,6 +317,10 @@ class CalendarViewModel(
         isDaySheetOpen.value = false
     }
 
+    // -------------------------------------------------------------------------
+    // Paint Mode & Shifts
+    // -------------------------------------------------------------------------
+
     fun togglePaintMode() {
         val next = !isPaintMode.value
         isPaintMode.value = next
@@ -299,16 +365,11 @@ class CalendarViewModel(
                     shortCode = brush.shortCode,
                     colorArgb = brush.colorArgb,
                 )
-                PaintBrush.ClearShiftBrush -> {
-                    val existing = uiState.value.schedules[date]?.primaryShift
-                    repository.clearShiftOnDate(
-                        date = date,
-                        autoMatchedProviderEventId = existing?.takeIf { it.isAutoMatchedFromCalendar }?.providerEventId,
-                    )
-                }
+                PaintBrush.ClearShiftBrush -> repository.clearShiftOnDate(date)
                 PaintBrush.ClearTagBrush -> repository.clearSecondaryTagOnDate(date)
             }
             undoStack.value = (undoStack.value + undoEntry).takeLast(30)
+            scheduleDebouncedAutoSync()
         }
     }
 
@@ -319,12 +380,14 @@ class CalendarViewModel(
         undoStack.value = currentStack.dropLast(1)
         viewModelScope.launch {
             repository.restoreUndoEntry(last)
+            scheduleDebouncedAutoSync()
         }
     }
 
     fun assignPresetToDate(date: LocalDate, preset: ShiftPreset) {
         viewModelScope.launch {
             repository.assignPresetToDate(date, preset)
+            scheduleDebouncedAutoSync()
         }
     }
 
@@ -338,7 +401,6 @@ class CalendarViewModel(
         isAllDay: Boolean,
         isOvernight: Boolean,
         notes: String,
-        syncToCalendar: Boolean,
         reminderEnabled: Boolean,
         reminderMinutesBefore: Int,
     ) {
@@ -353,39 +415,39 @@ class CalendarViewModel(
                 isAllDay = isAllDay,
                 isOvernight = isOvernight,
                 notes = notes,
-                syncToCalendar = syncToCalendar,
                 reminderEnabled = reminderEnabled,
                 reminderMinutesBefore = reminderMinutesBefore,
             )
             snackbarMessage.value = "Saved custom shift for ${date.dayOfMonth} ${date.month.name.take(3)}"
+            scheduleDebouncedAutoSync()
         }
     }
 
     fun assignSecondaryTag(date: LocalDate, tagName: String, shortCode: String, colorArgb: Long) {
         viewModelScope.launch {
             repository.assignSecondaryTagToDate(date, tagName, shortCode, colorArgb)
+            scheduleDebouncedAutoSync()
         }
     }
 
     fun clearSecondaryTag(date: LocalDate) {
         viewModelScope.launch {
             repository.clearSecondaryTagOnDate(date)
+            scheduleDebouncedAutoSync()
         }
     }
 
     fun clearShift(date: LocalDate) {
         viewModelScope.launch {
-            val existing = uiState.value.schedules[date]?.primaryShift
-            repository.clearShiftOnDate(
-                date = date,
-                autoMatchedProviderEventId = existing?.takeIf { it.isAutoMatchedFromCalendar }?.providerEventId,
-            )
+            repository.clearShiftOnDate(date)
+            scheduleDebouncedAutoSync()
         }
     }
 
     fun updateNotes(date: LocalDate, notes: String) {
         viewModelScope.launch {
             repository.updateNotesForDate(date, notes)
+            scheduleDebouncedAutoSync()
         }
     }
 
@@ -397,6 +459,7 @@ class CalendarViewModel(
                 activeBrush.value = PaintBrush.PresetBrush(effective)
             }
             snackbarMessage.value = "Saved shift preset \"${preset.name}\""
+            scheduleDebouncedAutoSync()
         }
     }
 
@@ -407,79 +470,70 @@ class CalendarViewModel(
             if (cur is PaintBrush.PresetBrush && cur.preset.id == presetId) {
                 activeBrush.value = null
             }
+            scheduleDebouncedAutoSync()
         }
     }
 
     fun saveSecondaryTag(tag: SecondaryTag) {
         viewModelScope.launch {
             repository.saveSecondaryTag(tag)
+            scheduleDebouncedAutoSync()
         }
     }
 
     fun deleteSecondaryTag(tag: SecondaryTag) {
         viewModelScope.launch {
             repository.deleteSecondaryTag(tag)
+            scheduleDebouncedAutoSync()
         }
     }
 
-    fun saveCalendarEvent(
+    // -------------------------------------------------------------------------
+    // Local / NAS Events CRUD
+    // -------------------------------------------------------------------------
+
+    fun saveLocalEvent(
         existingEventId: Long?,
-        calendarId: Long,
         title: String,
         description: String,
         location: String,
         startMillis: Long,
         endMillis: Long,
         isAllDay: Boolean,
+        colorArgb: Long,
         reminderMinutes: Int?,
     ) {
         viewModelScope.launch {
-            val id = repository.saveCalendarEvent(
+            repository.saveLocalEvent(
                 existingEventId = existingEventId,
-                calendarId = calendarId,
                 title = title,
                 description = description,
                 location = location,
                 startMillis = startMillis,
                 endMillis = endMillis,
                 isAllDay = isAllDay,
+                colorArgb = colorArgb,
                 reminderMinutes = reminderMinutes,
             )
-            snackbarMessage.value = if (id != null) {
-                if (existingEventId == null) "Event added to calendar" else "Event updated"
-            } else {
-                "Could not save event — check calendar write permission"
-            }
+            snackbarMessage.value = if (existingEventId == null) "Event saved" else "Event updated"
+            scheduleDebouncedAutoSync()
         }
     }
 
-    fun deleteCalendarEvent(eventId: Long) {
+    fun deleteLocalEvent(eventId: Long) {
         viewModelScope.launch {
-            val ok = repository.deleteCalendarEvent(eventId)
-            snackbarMessage.value = if (ok) "Event deleted" else "Could not delete event"
+            repository.deleteLocalEvent(eventId)
+            snackbarMessage.value = "Event deleted"
+            scheduleDebouncedAutoSync()
         }
     }
 
+    // -------------------------------------------------------------------------
     // Settings
+    // -------------------------------------------------------------------------
+
     fun setWeekStartDay(day: DayOfWeek) {
         viewModelScope.launch { repository.setWeekStartDay(day) }
-    }
-
-    fun toggleCalendarVisibility(calendarId: Long) {
-        viewModelScope.launch {
-            val allIds = deviceCalendars.value.map { it.id }.toSet()
-            val currentVisible = uiState.value.preferences.visibleCalendarIds ?: allIds
-            val next = if (calendarId in currentVisible) currentVisible - calendarId else currentVisible + calendarId
-            repository.setVisibleCalendarIds(next)
-        }
-    }
-
-    fun setTargetSyncCalendarId(calendarId: Long?) {
-        viewModelScope.launch { repository.setTargetSyncCalendarId(calendarId) }
-    }
-
-    fun setAutoMatchCalendarEvents(enabled: Boolean) {
-        viewModelScope.launch { repository.setAutoMatchCalendarEvents(enabled) }
     }
 
     fun setUseDynamicColor(enabled: Boolean) {
@@ -502,8 +556,8 @@ class CalendarViewModel(
         val prefs: AppPreferences,
         val presets: List<ShiftPreset>,
         val tags: List<SecondaryTag>,
-        val calendars: List<DeviceCalendar>,
         val schedules: Map<LocalDate, DaySchedule>,
+        val nasStatus: NasSyncStatus,
     )
 
     private data class NavState(
@@ -516,7 +570,6 @@ class CalendarViewModel(
 
     private data class TransientState(
         val undo: List<PaintUndoEntry>,
-        val hasPerm: Boolean,
         val sheetOpen: Boolean,
         val snack: String?,
     )

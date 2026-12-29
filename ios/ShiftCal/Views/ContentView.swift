@@ -176,13 +176,13 @@ struct ContentView: View {
                 .padding(.bottom, 6)
 
                 // Blank-start setup banner (hidden while painting)
-                if !store.isPaintMode && !store.preferences.onboardingDismissed && (store.presets.isEmpty || !store.hasCalendarAccess) {
+                if !store.isPaintMode && !store.preferences.onboardingDismissed && (store.presets.isEmpty || !store.nasConfig.isConfigured) {
                     BlankStartBanner(
                         hasPresets: !store.presets.isEmpty,
-                        hasCalendarAccess: store.hasCalendarAccess,
+                        isNasConfigured: store.nasConfig.isConfigured,
                         isDark: isDark,
                         onCreateShift: { showNewPresetSheet = true },
-                        onConnectCalendar: { store.requestCalendarAndNotificationAccess() },
+                        onConnectNas: { showSettings = true },
                         onDismiss: { store.dismissOnboarding() }
                     )
                 }
@@ -396,17 +396,13 @@ struct ContentView: View {
                 schedule: store.selectedDaySchedule,
                 presets: store.presets,
                 secondaryTags: store.secondaryTags,
-                hasCalendarAccess: store.hasCalendarAccess,
                 onAssignPreset: { store.assignPreset($0, to: store.selectedDay) },
                 onOpenCustomShift: {
                     showDaySheet = false
                     showCustomShiftSheet = true
                 },
                 onClearShift: {
-                    let autoId = store.selectedDaySchedule.primaryShift?.isAutoMatchedFromCalendar == true
-                        ? store.selectedDaySchedule.primaryShift?.eventKitIdentifier
-                        : nil
-                    store.clearShift(on: store.selectedDay, autoMatchedEventId: autoId)
+                    store.clearShift(on: store.selectedDay)
                 },
                 onAssignTag: { name, code, hex in
                     store.assignSecondaryTag(name: name, shortCode: code, colorHex: hex, to: store.selectedDay)
@@ -429,9 +425,8 @@ struct ContentView: View {
                     editingEvent = ev
                 },
                 onDeleteEvent: { ev in
-                    store.deleteCalendarEvent(id: ev.id)
-                },
-                onRequestCalendarAccess: { store.requestCalendarAndNotificationAccess() }
+                    store.deleteLocalEvent(id: ev.id)
+                }
             )
             .presentationDetents([.large, .medium])
             .presentationDragIndicator(.visible)
@@ -468,7 +463,7 @@ struct ContentView: View {
         }
         // Custom Shift Sheet
         .sheet(isPresented: $showCustomShiftSheet) {
-            CustomShiftSheet(day: store.selectedDay) { name, code, hex, sMin, eMin, allDay, overnight, notes, sync, remOn, remMins in
+            CustomShiftSheet(day: store.selectedDay) { name, code, hex, sMin, eMin, allDay, overnight, notes, _, remOn, remMins in
                 store.assignCustomShift(
                     to: store.selectedDay,
                     name: name,
@@ -479,7 +474,6 @@ struct ContentView: View {
                     isAllDay: allDay,
                     isOvernight: overnight,
                     notes: notes,
-                    syncToCalendar: sync,
                     reminderEnabled: remOn,
                     reminderMinutesBefore: remMins
                 )
@@ -491,43 +485,41 @@ struct ContentView: View {
                 store.saveSecondaryTag(tag)
             }
         }
-        // New Calendar Event Sheet
+        // New Local / NAS Event Sheet
         .sheet(isPresented: $showNewEventSheet) {
             EventEditorSheet(
                 day: store.selectedDay,
-                existingEvent: nil,
-                writableCalendars: store.deviceCalendars.filter(\.allowsModifications)
-            ) { id, calId, title, notes, loc, start, end, allDay, rem in
-                store.saveCalendarEvent(
+                existingEvent: nil
+            ) { id, title, notes, loc, start, end, allDay, colorHex, rem in
+                store.saveLocalEvent(
                     existingId: id,
-                    calendarId: calId,
                     title: title,
                     notes: notes,
                     location: loc,
                     startDate: start,
                     endDate: end,
                     isAllDay: allDay,
+                    colorHex: colorHex,
                     reminderMinutes: rem
                 )
             }
         }
-        // Edit Calendar Event Sheet
+        // Edit Local / NAS Event Sheet
         .sheet(item: $editingEvent) { ev in
             EventEditorSheet(
                 day: store.selectedDay,
                 existingEvent: ev,
-                writableCalendars: store.deviceCalendars.filter(\.allowsModifications),
-                onDelete: { id in store.deleteCalendarEvent(id: id) }
-            ) { id, calId, title, notes, loc, start, end, allDay, rem in
-                store.saveCalendarEvent(
+                onDelete: { id in store.deleteLocalEvent(id: id) }
+            ) { id, title, notes, loc, start, end, allDay, colorHex, rem in
+                store.saveLocalEvent(
                     existingId: id,
-                    calendarId: calId,
                     title: title,
                     notes: notes,
                     location: loc,
                     startDate: start,
                     endDate: end,
                     isAllDay: allDay,
+                    colorHex: colorHex,
                     reminderMinutes: rem
                 )
             }
@@ -537,10 +529,10 @@ struct ContentView: View {
 
 private struct BlankStartBanner: View {
     let hasPresets: Bool
-    let hasCalendarAccess: Bool
+    let isNasConfigured: Bool
     let isDark: Bool
     let onCreateShift: () -> Void
-    let onConnectCalendar: () -> Void
+    let onConnectNas: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
@@ -557,8 +549,8 @@ private struct BlankStartBanner: View {
             }
 
             Text(hasPresets
-                 ? "Connect your iPhone's Google Calendar so all events appear as color-coded tabs under each date."
-                 : "Start clean — create your first shift preset (name, hours, pastel color), then tap the paintbrush to stamp dates in seconds.")
+                 ? "Connect your self-hosted CalendarS NAS server to sync shifts and events automatically over your local network."
+                 : "Start clean — create your first shift preset (name, hours, pastel color), then tap the paintbrush to stamp dates. Everything saves locally and syncs privately to your NAS.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -571,9 +563,9 @@ private struct BlankStartBanner: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                 }
-                if !hasCalendarAccess {
-                    Button(action: onConnectCalendar) {
-                        Label("Sync Calendar", systemImage: "arrow.triangle.2.circlepath")
+                if !isNasConfigured {
+                    Button(action: onConnectNas) {
+                        Label("Connect NAS", systemImage: "externaldrive.connected.to.line.below")
                             .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.bordered)

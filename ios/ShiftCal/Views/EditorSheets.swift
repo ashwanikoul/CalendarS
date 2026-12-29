@@ -269,9 +269,8 @@ struct SecondaryTagSheet: View {
 struct EventEditorSheet: View {
     let day: CalendarDay
     let existingEvent: CalendarEventItem?
-    let writableCalendars: [DeviceCalendarInfo]
     let onDelete: ((String) -> Void)?
-    let onSave: (String?, String, String, String, String, Date, Date, Bool, Int?) -> Void
+    let onSave: (String?, String, String, String, Date, Date, Bool, UInt32, Int?) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -281,19 +280,17 @@ struct EventEditorSheet: View {
     @State private var isAllDay: Bool
     @State private var startDate: Date
     @State private var endDate: Date
-    @State private var selectedCalendarId: String
+    @State private var colorHex: UInt32
     @State private var reminderMinutes: Int?
 
     init(
         day: CalendarDay,
         existingEvent: CalendarEventItem?,
-        writableCalendars: [DeviceCalendarInfo],
         onDelete: ((String) -> Void)? = nil,
-        onSave: @escaping (String?, String, String, String, String, Date, Date, Bool, Int?) -> Void
+        onSave: @escaping (String?, String, String, String, Date, Date, Bool, UInt32, Int?) -> Void
     ) {
         self.day = day
         self.existingEvent = existingEvent
-        self.writableCalendars = writableCalendars
         self.onDelete = onDelete
         self.onSave = onSave
 
@@ -312,38 +309,16 @@ struct EventEditorSheet: View {
         _isAllDay = State(initialValue: existingEvent?.isAllDay ?? false)
         _startDate = State(initialValue: existingEvent?.startDate ?? defaultRange.start)
         _endDate = State(initialValue: existingEvent?.endDate ?? defaultRange.end)
-        _selectedCalendarId = State(initialValue: existingEvent?.calendarId
-            ?? writableCalendars.first(where: \.isDefault)?.id
-            ?? writableCalendars.first?.id
-            ?? "")
+        _colorHex = State(initialValue: existingEvent?.colorHex ?? ShiftPalette.options.first!.hex)
         _reminderMinutes = State(initialValue: existingEvent?.reminderMinutes ?? 15)
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                if writableCalendars.isEmpty {
-                    Section {
-                        Text("No writable calendars found. Grant Calendar permission and add a Google account in iPhone Settings -> Apps -> Calendar -> Calendar Accounts.")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                } else {
-                    Section("Calendar") {
-                        Picker("Target Calendar", selection: $selectedCalendarId) {
-                            ForEach(writableCalendars) { cal in
-                                HStack {
-                                    Circle().fill(Color(argb: cal.colorHex)).frame(width: 10, height: 10)
-                                    Text(cal.title)
-                                }
-                                .tag(cal.id)
-                            }
-                        }
-                    }
-                }
-
                 Section("Event Details") {
                     TextField("Event Title", text: $title)
+                    ColorSwatchPicker(options: ShiftPalette.options.map(\.hex), selectedHex: $colorHex)
                     Toggle("All-day event", isOn: $isAllDay)
                     if isAllDay {
                         DatePicker("Date", selection: $startDate, displayedComponents: .date)
@@ -396,18 +371,18 @@ struct EventEditorSheet: View {
                         }
                         onSave(
                             existingEvent?.id,
-                            selectedCalendarId,
                             title.trimmingCharacters(in: .whitespaces),
                             notes.trimmingCharacters(in: .whitespaces),
                             location.trimmingCharacters(in: .whitespaces),
                             finalStart,
                             finalEnd,
                             isAllDay,
+                            colorHex,
                             reminderMinutes
                         )
                         dismiss()
                     }
-                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || selectedCalendarId.isEmpty)
+                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }

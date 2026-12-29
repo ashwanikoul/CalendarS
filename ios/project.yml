@@ -34,11 +34,13 @@ targets:
           - JetBrainsMono-Regular.ttf
           - JetBrainsMono-Medium.ttf
           - JetBrainsMono-SemiBold.ttf
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ashwanikoul.calendars
-        MARKETING_VERSION: "1.13"
-        CURRENT_PROJECT_VERSION: "15"
+        MARKETING_VERSION: "2.0"
+        CURRENT_PROJECT_VERSION: "16"
         SWIFT_VERSION: "5.9"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
@@ -57,6 +59,7 @@ targets:
         excludes:
           - ShiftCalWidgets.entitlements
       - path: ShiftCal/Data/LocalStore.swift
+      - path: ShiftCal/Data/NasSyncClient.swift
     info:
       path: ShiftCalWidgets/Info.plist
       properties:
@@ -68,8 +71,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ashwanikoul.calendars.widgets
-        MARKETING_VERSION: "1.13"
-        CURRENT_PROJECT_VERSION: "15"
+        MARKETING_VERSION: "2.0"
+        CURRENT_PROJECT_VERSION: "16"
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic

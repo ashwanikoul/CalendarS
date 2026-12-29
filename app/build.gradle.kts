@@ -12,8 +12,8 @@ android {
     applicationId = "com.shiftcal.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 15
-    versionName = "1.13"
+    versionCode = 16
+    versionName = "2.0"
   }
 
   buildTypes {

@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.onPermissionsUpdated()
+        viewModel.onForegroundResume()
     }
 
     override fun onStop() {

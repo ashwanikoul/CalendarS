@@ -1,9 +1,5 @@
 package com.shiftcal.app.ui
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -125,23 +121,6 @@ fun ShiftCalApp(
     var editingEvent by remember { mutableStateOf<CalendarEvent?>(null) }
     var showNewEventDialog by remember { mutableStateOf(false) }
 
-    val permissionsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
-        viewModel.onPermissionsUpdated()
-    }
-
-    val requestCalendarPermissions: () -> Unit = {
-        val perms = buildList {
-            add(Manifest.permission.READ_CALENDAR)
-            add(Manifest.permission.WRITE_CALENDAR)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }.toTypedArray()
-        permissionsLauncher.launch(perms)
-    }
-
     LaunchedEffect(state.snackbarMessage) {
         state.snackbarMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -158,8 +137,7 @@ fun ShiftCalApp(
                 preferences = state.preferences,
                 presets = state.presets,
                 secondaryTags = state.secondaryTags,
-                deviceCalendars = state.deviceCalendars,
-                hasCalendarPermission = state.hasCalendarPermission,
+                nasSyncStatus = state.nasSyncStatus,
                 onBack = { showSettings = false },
                 onAddPreset = { showNewPresetDialog = true },
                 onEditPreset = { editingPreset = it },
@@ -167,12 +145,12 @@ fun ShiftCalApp(
                 onAddSecondaryTag = { showNewTagDialog = true },
                 onDeleteSecondaryTag = { viewModel.deleteSecondaryTag(it) },
                 onWeekStartDayChange = { viewModel.setWeekStartDay(it) },
-                onToggleCalendarVisibility = { viewModel.toggleCalendarVisibility(it) },
-                onTargetSyncCalendarChange = { viewModel.setTargetSyncCalendarId(it) },
-                onAutoMatchToggle = { viewModel.setAutoMatchCalendarEvents(it) },
+                onPairWithNas = { url, pass -> viewModel.pairWithNas(url, pass) },
+                onSyncNasNow = { viewModel.syncNasNow() },
+                onDisconnectNas = { viewModel.disconnectNas() },
+                onNasAutoSyncToggle = { viewModel.setNasAutoSync(it) },
                 onThemeModeChange = { viewModel.setThemeMode(it) },
                 onDynamicColorToggle = { viewModel.setUseDynamicColor(it) },
-                onRequestCalendarPermission = requestCalendarPermissions,
             )
         } else {
             Scaffold(
@@ -372,13 +350,13 @@ fun ShiftCalApp(
                         }
                     }
 
-                    // Blank-start setup banner when user hasn't created presets or synced calendar yet
-                    if (!state.isPaintMode && !state.preferences.onboardingDismissed && (state.presets.isEmpty() || !state.hasCalendarPermission)) {
+                    // Blank-start setup banner when user hasn't created presets or paired NAS yet
+                    if (!state.isPaintMode && !state.preferences.onboardingDismissed && (state.presets.isEmpty() || !state.preferences.isNasConfigured)) {
                         BlankStartSetupBanner(
                             hasPresets = state.presets.isNotEmpty(),
-                            hasCalendarPermission = state.hasCalendarPermission,
+                            isNasConfigured = state.preferences.isNasConfigured,
                             onCreateFirstPreset = { showNewPresetDialog = true },
-                            onConnectGoogleCalendar = requestCalendarPermissions,
+                            onConnectNas = { showSettings = true },
                             onDismiss = { viewModel.dismissOnboarding() },
                         )
                     }
@@ -765,7 +743,6 @@ fun ShiftCalApp(
                 schedule = state.selectedDaySchedule,
                 presets = state.presets,
                 secondaryTags = state.secondaryTags,
-                hasCalendarPermission = state.hasCalendarPermission,
                 onDismiss = { viewModel.closeDaySheet() },
                 onAssignPreset = { preset -> viewModel.assignPresetToDate(state.selectedDate, preset) },
                 onOpenCustomShift = { showCustomShiftDialog = true },
@@ -778,8 +755,7 @@ fun ShiftCalApp(
                 onNewTagClick = { showNewTagDialog = true },
                 onAddEventClick = { showNewEventDialog = true },
                 onEditEventClick = { ev -> editingEvent = ev },
-                onDeleteEventClick = { ev -> viewModel.deleteCalendarEvent(ev.eventId) },
-                onRequestCalendarPermission = requestCalendarPermissions,
+                onDeleteEventClick = { ev -> viewModel.deleteLocalEvent(ev.eventId) },
             )
         }
 
@@ -803,7 +779,7 @@ fun ShiftCalApp(
             CustomShiftDialog(
                 date = state.selectedDate,
                 onDismiss = { showCustomShiftDialog = false },
-                onSave = { name, code, color, startMin, endMin, allDay, overnight, notes, sync, remEnabled, remMins ->
+                onSave = { name, code, color, startMin, endMin, allDay, overnight, notes, _, remEnabled, remMins ->
                     viewModel.assignCustomShiftToDate(
                         date = state.selectedDate,
                         name = name,
@@ -814,7 +790,6 @@ fun ShiftCalApp(
                         isAllDay = allDay,
                         isOvernight = overnight,
                         notes = notes,
-                        syncToCalendar = sync,
                         reminderEnabled = remEnabled,
                         reminderMinutesBefore = remMins,
                     )
@@ -837,26 +812,25 @@ fun ShiftCalApp(
             EventEditorDialog(
                 date = state.selectedDate,
                 existingEvent = editingEvent,
-                writableCalendars = state.deviceCalendars.filter { it.canWrite },
                 onDismiss = {
                     showNewEventDialog = false
                     editingEvent = null
                 },
                 onDelete = { eventId ->
-                    viewModel.deleteCalendarEvent(eventId)
+                    viewModel.deleteLocalEvent(eventId)
                     showNewEventDialog = false
                     editingEvent = null
                 },
-                onSave = { eventId, calId, title, desc, loc, startMs, endMs, allDay, remMins ->
-                    viewModel.saveCalendarEvent(
+                onSave = { eventId, title, desc, loc, startMs, endMs, allDay, colorArgb, remMins ->
+                    viewModel.saveLocalEvent(
                         existingEventId = eventId,
-                        calendarId = calId,
                         title = title,
                         description = desc,
                         location = loc,
                         startMillis = startMs,
                         endMillis = endMs,
                         isAllDay = allDay,
+                        colorArgb = colorArgb,
                         reminderMinutes = remMins,
                     )
                     showNewEventDialog = false
