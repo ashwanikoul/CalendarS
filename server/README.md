@@ -29,6 +29,36 @@ Host **CalendarS** privately on your own NAS (Synology, QNAP, TrueNAS SCALE, Unr
    - Enter your **Passphrase** and tap **Connect & Sync**.
    - That's it — your phone receives a persistent sync token and automatically syncs whenever your NAS is reachable, while staying 100% functional offline when you're away.
 
+## Synology DSM (Container Manager) Step-by-Step
+
+1. Open **File Station** on your Synology NAS and create this folder structure inside your `docker` shared folder:
+   ```text
+   docker/
+   └── calendars/
+       ├── data/                ← empty folder (stores calendars.db)
+       ├── static/
+       │   └── index.html       ← copy from server/static/index.html
+       ├── app.py               ← copy from server/app.py
+       ├── Dockerfile           ← copy from server/Dockerfile
+       └── docker-compose.yml   ← copy from server/docker-compose.yml
+   ```
+2. Open **Container Manager → Project → Create**:
+   - **Project name**: `calendars`
+   - **Path**: `/docker/calendars`
+   - **Source**: Choose **Use existing `docker-compose.yml`** (or paste the compose YAML directly) and replace `change-me-please` with your own passphrase + timezone (e.g. `Europe/London`).
+   - Click **Next → Done** (Container Manager builds the image and starts the container automatically).
+3. Open `http://<YOUR-SYNOLOGY-IP>:8787` in your browser, or pair your phone in **CalendarS → Settings → Self-Hosted NAS Sync**.
+
+### Adding to Homepage Dashboard (`services.yaml`)
+
+```yaml
+- CalendarS:
+    icon: calendar.png
+    href: http://<YOUR-SYNOLOGY-IP>:8787
+    description: Self-Hosted Shift Calendar
+    siteMonitor: http://<YOUR-SYNOLOGY-IP>:8787/api/health
+```
+
 ## Backups
 All shifts, presets, tags, notes, and events live in a single SQLite file:
 ```

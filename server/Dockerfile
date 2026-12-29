@@ -11,11 +11,7 @@ WORKDIR /app
 COPY app.py /app/app.py
 COPY static /app/static
 
-RUN addgroup -S calendars && adduser -S calendars -G calendars \
-    && mkdir -p /data \
-    && chown -R calendars:calendars /app /data
-
-USER calendars
+RUN mkdir -p /data
 
 EXPOSE 8787
 
