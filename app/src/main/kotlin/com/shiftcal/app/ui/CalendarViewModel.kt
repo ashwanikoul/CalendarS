@@ -221,7 +221,7 @@ class CalendarViewModel(
 
     fun syncNasNow() {
         viewModelScope.launch {
-            val status = repository.syncWithNas(forceFull = false)
+            val status = repository.syncWithNas(forceFull = true)
             snackbarMessage.value = when (status.state) {
                 NasConnectionState.SYNCED -> status.message.ifBlank { "Synced with NAS" }
                 NasConnectionState.OFFLINE -> "NAS unreachable — saved locally (${status.pendingChanges} pending)"

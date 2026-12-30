@@ -267,6 +267,18 @@
     padding: 10px 12px; background: var(--surface-2); border-radius: 12px;
   }
   .pill-group { display: flex; gap: 6px; flex-wrap: wrap; }
+  .warn-banner {
+    max-width: 1180px; width: calc(100% - 28px); margin: 4px auto 6px;
+    padding: 11px 14px; border-radius: 14px; font-size: 13px; line-height: 1.45;
+    background: rgba(248,113,113,0.16); border: 1px solid rgba(248,113,113,0.45); color: var(--text);
+  }
+  .toast {
+    position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
+    background: var(--surface); color: var(--text); border: 1px solid var(--primary);
+    padding: 10px 16px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.35); z-index: 90; max-width: 92vw; text-align: center;
+  }
+  .toast.error { border-color: var(--danger); color: var(--danger); }
   @media (max-width: 640px) {
     .today-header { font-size: 17px; }
     .grid { grid-auto-rows: minmax(76px, 1fr); gap: 2px; }
@@ -300,7 +312,7 @@
         <span class="today-dot">·</span>
         <span class="today-date" id="todayDate"></span>
       </div>
-      <span class="ver-badge">v2.2</span>
+      <span class="ver-badge" id="verBadge">v2.3</span>
     </div>
     <div class="header-actions">
       <button class="icon-btn" id="newEventTopBtn">+ Event</button>
@@ -311,6 +323,8 @@
       <button class="icon-btn" id="nasInfoBtn">NAS</button>
     </div>
   </header>
+
+  <div id="serverWarnBanner" class="warn-banner hidden"></div>
 
   <div class="glass-switcher-wrap">
     <div class="glass-switcher" id="viewSwitcher">
@@ -343,6 +357,7 @@
 </div>
 
 <div id="modalRoot" class="backdrop hidden"></div>
+<div id="toast" class="toast hidden"></div>
 
 <script>
 const PALETTE = [
@@ -365,7 +380,8 @@ const state = {
   assignments: new Map(),
   events: new Map(),
   lastSyncAt: 0,
-  serverName: 'CalendarS NAS'
+  serverName: 'CalendarS NAS',
+  serverVersion: ''
 };
 
 function applyTheme() {
@@ -404,42 +420,108 @@ function uuid() {
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
+function normRule(rule) {
+  const r = String(rule || '').trim().toUpperCase();
+  return ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(r) ? r : null;
+}
 function recurrenceLabel(rule) {
-  return { DAILY: 'Daily', WEEKLY: 'Weekly', MONTHLY: 'Monthly', YEARLY: 'Yearly' }[rule] || '';
+  return { DAILY: 'Daily', WEEKLY: 'Weekly', MONTHLY: 'Monthly', YEARLY: 'Yearly' }[normRule(rule)] || '';
+}
+let toastTimer = null;
+function showToast(msg, isError = false) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle('error', Boolean(isError));
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), isError ? 5000 : 2800);
+}
+function versionSupportsRecurrence(ver) {
+  if (!ver) return true;
+  const parts = String(ver).split('.').map(n => parseInt(n, 10) || 0);
+  return parts[0] > 2 || (parts[0] === 2 && (parts[1] || 0) >= 1);
+}
+function updateServerVersionUi(ver) {
+  if (ver) state.serverVersion = String(ver);
+  const badge = document.getElementById('verBadge');
+  if (badge) badge.textContent = state.serverVersion ? `UI v2.3 · NAS v${state.serverVersion}` : 'UI v2.3';
+  const warn = document.getElementById('serverWarnBanner');
+  if (!warn) return;
+  if (state.serverVersion && !versionSupportsRecurrence(state.serverVersion)) {
+    warn.innerHTML = `<strong>⚠ NAS Backend Outdated (running app.py v${esc(state.serverVersion)}):</strong> Recurring events cannot be saved or synced until you overwrite <code>/docker/calendars/app.py</code> and <code>docker-compose.yml</code>, then run <strong>Container Manager → Project → calendars → Action → Build</strong>.`;
+    warn.classList.remove('hidden');
+  } else {
+    warn.classList.add('hidden');
+  }
+}
+async function checkServerHealth() {
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    if (res.ok) {
+      const h = await res.json();
+      if (h.version) updateServerVersionUi(h.version);
+      if (h.name) state.serverName = h.name;
+    }
+  } catch (_) {}
 }
 function todayEpochDay() {
   const n = new Date();
   return dateToEpochDay(n.getFullYear(), n.getMonth(), n.getDate());
 }
 
-async function apiSync(changes = {}) {
-  const res = await fetch('/api/sync', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.token },
-    body: JSON.stringify({
-      deviceId: 'web-ui',
-      lastSyncAt: state.lastSyncAt,
-      presets: changes.presets || [],
-      secondaryTags: changes.secondaryTags || [],
-      assignments: changes.assignments || [],
-      events: changes.events || []
-    })
-  });
-  if (res.status === 401) {
-    state.token = '';
-    localStorage.removeItem('calendars_token');
-    showLogin();
+async function apiSync(changes = {}, { silent = true } = {}) {
+  try {
+    const res = await fetch('/api/sync', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.token },
+      body: JSON.stringify({
+        deviceId: 'web-ui',
+        // Always pull full authoritative snapshot so Web UI never misses items due to clock skew
+        lastSyncAt: 0,
+        presets: changes.presets || [],
+        secondaryTags: changes.secondaryTags || [],
+        assignments: changes.assignments || [],
+        events: changes.events || []
+      })
+    });
+    if (res.status === 401) {
+      state.token = '';
+      localStorage.removeItem('calendars_token');
+      showLogin();
+      return null;
+    }
+    const text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch (_) {}
+    if (!res.ok || !data) {
+      const errMsg = (data && data.error) ? data.error : `Sync failed (HTTP ${res.status})`;
+      showToast(errMsg, true);
+      return null;
+    }
+    if (data.serverName) state.serverName = data.serverName;
+    if (data.serverVersion) updateServerVersionUi(data.serverVersion);
+
+    // Replace local state cleanly with authoritative NAS snapshot
+    state.presets = new Map();
+    state.tags = new Map();
+    state.assignments = new Map();
+    state.events = new Map();
+    for (const p of (data.presets || [])) state.presets.set(p.syncId, p);
+    for (const t of (data.secondaryTags || [])) state.tags.set(t.syncId, t);
+    for (const a of (data.assignments || [])) state.assignments.set(a.dateEpochDay, a);
+    for (const e of (data.events || [])) {
+      state.events.set(e.syncId, { ...e, recurrenceRule: normRule(e.recurrenceRule) });
+    }
+    state.lastSyncAt = data.serverTime || Date.now();
+    renderAll();
+    if (!silent) showToast(`Synced with ${state.serverName}`);
+    return data;
+  } catch (err) {
+    showToast(`Could not reach NAS: ${err.message || err}`, true);
     return null;
   }
-  const data = await res.json();
-  if (data.serverName) state.serverName = data.serverName;
-  for (const p of (data.presets || [])) state.presets.set(p.syncId, p);
-  for (const t of (data.secondaryTags || [])) state.tags.set(t.syncId, t);
-  for (const a of (data.assignments || [])) state.assignments.set(a.dateEpochDay, a);
-  for (const e of (data.events || [])) state.events.set(e.syncId, e);
-  state.lastSyncAt = data.serverTime || Date.now();
-  renderAll();
-  return data;
 }
 
 function activePresets() {
@@ -449,7 +531,7 @@ function activeTags() {
   return [...state.tags.values()].filter(t => !t.deleted).sort((a,b) => a.name.localeCompare(b.name));
 }
 function activeRecurringEvents() {
-  return [...state.events.values()].filter(e => !e.deleted && e.recurrenceRule).sort((a,b) => a.title.localeCompare(b.title));
+  return [...state.events.values()].filter(e => !e.deleted && normRule(e.recurrenceRule)).sort((a,b) => a.title.localeCompare(b.title));
 }
 
 function eventStartEpochDay(e) {
@@ -465,7 +547,8 @@ function eventMatchesEpochDay(e, ed) {
   const localEnd = new Date(y, m0, d + 1, 0, 0, 0, 0).getTime();
   const utcStart = Date.UTC(y, m0, d);
   const utcEnd = Date.UTC(y, m0, d + 1);
-  if (!e.recurrenceRule) {
+  const rule = normRule(e.recurrenceRule);
+  if (!rule) {
     return e.isAllDay ? (e.startMillis < utcEnd && e.endMillis > utcStart) : (e.startMillis < localEnd && e.endMillis > localStart);
   }
   const startEd = eventStartEpochDay(e);
@@ -476,10 +559,11 @@ function eventMatchesEpochDay(e, ed) {
     if (ed > uEd) return false;
   }
   const sParts = epochDayToDate(startEd);
-  if (e.recurrenceRule === 'DAILY') return true;
-  if (e.recurrenceRule === 'WEEKLY') return (ed - startEd) % 7 === 0;
-  if (e.recurrenceRule === 'MONTHLY') return d === Math.min(sParts.d, new Date(y, m0 + 1, 0).getDate());
-  if (e.recurrenceRule === 'YEARLY') return m0 === sParts.m0 && d === Math.min(sParts.d, new Date(y, m0 + 1, 0).getDate());
+  const daysInThisMonth = new Date(Date.UTC(y, m0 + 1, 0)).getUTCDate();
+  if (rule === 'DAILY') return true;
+  if (rule === 'WEEKLY') return (ed - startEd) % 7 === 0;
+  if (rule === 'MONTHLY') return d === Math.min(sParts.d, daysInThisMonth);
+  if (rule === 'YEARLY') return m0 === sParts.m0 && d === Math.min(sParts.d, daysInThisMonth);
   return false;
 }
 
@@ -983,13 +1067,26 @@ window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
       <div class="field"><label>Color</label><div class="swatches" id="evSwatches"></div></div>
       <div class="field"><label>Location</label><input id="evLoc" value="${esc(existing?.location || '')}" placeholder="Optional" /></div>
       <div class="field"><label>Notes</label><textarea id="evDesc" rows="2" placeholder="Optional">${esc(existing?.description || '')}</textarea></div>
-      <button type="submit" class="btn btn-primary">Save to NAS</button>
+      <div id="evFormErr" class="err"></div>
+      <button type="submit" id="evSubmitBtn" class="btn btn-primary">Save to NAS</button>
     </form>
   `);
 
   const untilSec = document.getElementById('untilSection');
   const untilInput = document.getElementById('evUntil');
   const dateInput = document.getElementById('evDate');
+  const allDayCb = document.getElementById('evAllDay');
+  const startInput = document.getElementById('evStart');
+  const endInput = document.getElementById('evEnd');
+
+  function syncTimeInputs() {
+    startInput.disabled = allDayCb.checked;
+    endInput.disabled = allDayCb.checked;
+    startInput.style.opacity = allDayCb.checked ? '0.45' : '1';
+    endInput.style.opacity = allDayCb.checked ? '0.45' : '1';
+  }
+  allDayCb.onchange = syncTimeInputs;
+  syncTimeInputs();
 
   function renderRepeatControls() {
     const rp = document.getElementById('repeatPills');
@@ -1014,7 +1111,7 @@ window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
     b.textContent = lbl;
     b.onclick = () => {
       if (mo === 0) { untilInput.value = ''; return; }
-      const [sy, sm, sd] = dateInput.value.split('-').map(Number);
+      const [sy, sm, sd] = (dateInput.value || epochDayToIso(todayEpochDay())).split('-').map(Number);
       const target = new Date(Date.UTC(sy, (sm || 1) - 1 + mo, sd || 1));
       untilInput.value = target.toISOString().slice(0, 10);
     };
@@ -1033,21 +1130,27 @@ window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
 
   document.getElementById('evForm').onsubmit = async (e) => {
     e.preventDefault();
+    const errEl = document.getElementById('evFormErr');
+    const submitBtn = document.getElementById('evSubmitBtn');
+    errEl.textContent = '';
+    const titleVal = document.getElementById('evTitle').value.trim();
+    if (!titleVal) { errEl.textContent = 'Please enter an event title.'; return; }
+    if (!dateInput.value) { errEl.textContent = 'Please select a start date.'; return; }
     const [y, m1, d] = dateInput.value.split('-').map(Number);
     const m0 = (m1 || 1) - 1;
-    const allDay = document.getElementById('evAllDay').checked;
+    const allDay = allDayCb.checked;
     let startMillis, endMillis;
     if (allDay) {
       startMillis = Date.UTC(y, m0, d);
       endMillis = Date.UTC(y, m0, d + 1);
     } else {
-      const [sh, sm] = document.getElementById('evStart').value.split(':').map(Number);
-      const [eh, em] = document.getElementById('evEnd').value.split(':').map(Number);
+      const [sh, sm] = (startInput.value || '09:00').split(':').map(Number);
+      const [eh, em] = (endInput.value || '10:00').split(':').map(Number);
       startMillis = new Date(y, m0, d, sh || 0, sm || 0).getTime();
       endMillis = new Date(y, m0, d, eh || 0, em || 0).getTime();
       if (endMillis <= startMillis) endMillis = startMillis + 3600000;
     }
-    const recurrenceRule = chosenRule || null;
+    const recurrenceRule = normRule(chosenRule);
     let recurrenceUntilMillis = null;
     if (recurrenceRule && untilInput.value) {
       const [uy, um, ud] = untilInput.value.split('-').map(Number);
@@ -1055,7 +1158,7 @@ window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
     }
     const ev = {
       syncId: existing ? existing.syncId : uuid(),
-      title: document.getElementById('evTitle').value.trim(),
+      title: titleVal,
       description: document.getElementById('evDesc').value.trim(),
       location: document.getElementById('evLoc').value.trim(),
       startMillis, endMillis, isAllDay: allDay,
@@ -1064,8 +1167,22 @@ window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
       recurrenceRule, recurrenceUntilMillis,
       updatedAt: Date.now(), deleted: false
     };
-    state.events.set(ev.syncId, ev);
-    await apiSync({ events: [ev] });
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Saving to NAS...';
+    const data = await apiSync({ events: [ev] });
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Save to NAS';
+    if (!data) {
+      errEl.textContent = 'Failed to save to NAS. Check connection or Synology container logs.';
+      return;
+    }
+    const persisted = state.events.get(ev.syncId);
+    if (recurrenceRule && !normRule(persisted?.recurrenceRule)) {
+      checkServerHealth();
+      errEl.textContent = 'Your NAS backend (app.py) is still running v2.0 and stripped the repeat rule! Overwrite app.py on your Synology and click Container Manager → Action → Build.';
+      return;
+    }
+    showToast(recurrenceRule ? `Saved "${ev.title}" (↻ ${recurrenceLabel(recurrenceRule)})` : `Saved "${ev.title}"`);
     if (state.viewMode === 'recurring') closeModal();
     else openDayModal(dateToEpochDay(y, m0, d));
   };
@@ -1185,7 +1302,7 @@ function openNasInfoModal() {
   const origin = window.location.origin;
   const icsUrl = `${origin}/api/calendar.ics?token=${encodeURIComponent(state.token)}`;
   openModal(`
-    <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">v2.2</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
+    <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">UI v2.3 · NAS v${esc(state.serverVersion || '?')}</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
     <div class="field"><label>Server URL (enter in CalendarS Android / iOS Settings)</label><input readonly value="${esc(origin)}" onclick="this.select()" /></div>
     <div class="field"><label>Sync Token (or pair using your Passphrase)</label><input readonly value="${esc(state.token)}" onclick="this.select()" /></div>
     <div class="field"><label>Read-Only iCalendar (.ics) Feed URL (includes Recurring RRULEs)</label><input readonly value="${esc(icsUrl)}" onclick="this.select()" /></div>
@@ -1265,11 +1382,17 @@ document.getElementById('jumpToday').onclick = () => {
 document.getElementById('newEventTopBtn').onclick = () => openEventModal(state.selectedEpochDay);
 document.getElementById('paintToggleBtn').onclick = () => { state.paintMode = !state.paintMode; renderAll(); };
 document.getElementById('presetsBtn').onclick = () => openPresetsModal();
-document.getElementById('syncBtn').onclick = () => apiSync();
+document.getElementById('syncBtn').onclick = () => apiSync({}, { silent: false });
 document.getElementById('themeBtn').onclick = () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyTheme(); renderAll(); };
 document.getElementById('nasInfoBtn').onclick = () => openNasInfoModal();
 
+checkServerHealth();
 if (state.token) { showApp(); apiSync(); } else { showLogin(); }
+setInterval(() => {
+  if (state.token && document.visibilityState === 'visible' && document.getElementById('modalRoot').classList.contains('hidden')) {
+    apiSync();
+  }
+}, 30000);
 </script>
 </body>
 </html>

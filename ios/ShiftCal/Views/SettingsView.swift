@@ -35,7 +35,7 @@ struct SettingsView: View {
                     if store.nasConfig.isConfigured && store.nasSyncStatus.state != .authError {
                         HStack(spacing: 10) {
                             Button {
-                                Task { await store.syncWithNas(silent: false) }
+                                Task { await store.syncWithNas(forceFull: true, silent: false) }
                             } label: {
                                 Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
                             }

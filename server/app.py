@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-SERVER_VERSION = "2.2.0"
+SERVER_VERSION = "2.3.0"
 HOST = os.environ.get("CALENDARS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("CALENDARS_PORT", "8787"))
 DATA_DIR = Path(os.environ.get("CALENDARS_DATA_DIR", "/data"))
@@ -39,6 +39,19 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 DB_LOCK = threading.RLock()
 AUTH_FAILURES: dict[str, list[float]] = {}
 AUTH_LOCK = threading.Lock()
+_SCHEMA_VERIFIED = False
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    global _SCHEMA_VERIFIED
+    if _SCHEMA_VERIFIED:
+        return
+    ev_cols = {r["name"] for r in conn.execute("PRAGMA table_info(events)").fetchall()}
+    if "recurrence_rule" not in ev_cols:
+        conn.execute("ALTER TABLE events ADD COLUMN recurrence_rule TEXT")
+    if "recurrence_until_millis" not in ev_cols:
+        conn.execute("ALTER TABLE events ADD COLUMN recurrence_until_millis INTEGER")
+    _SCHEMA_VERIFIED = True
 
 
 def now_ms() -> int:
@@ -136,11 +149,7 @@ def init_db() -> str:
                 """
             )
             # Lossless schema upgrade for existing v2.0 databases
-            ev_cols = {r["name"] for r in conn.execute("PRAGMA table_info(events)").fetchall()}
-            if "recurrence_rule" not in ev_cols:
-                conn.execute("ALTER TABLE events ADD COLUMN recurrence_rule TEXT")
-            if "recurrence_until_millis" not in ev_cols:
-                conn.execute("ALTER TABLE events ADD COLUMN recurrence_until_millis INTEGER")
+            ensure_schema(conn)
             if ENV_SYNC_TOKEN:
                 conn.execute(
                     "INSERT INTO meta(key, value) VALUES('sync_token', ?) "
@@ -300,12 +309,14 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
     with DB_LOCK:
         conn = get_conn()
         try:
+            ensure_schema(conn)
             # 1. Merge Shift Presets
             for item in in_presets:
                 sid = str(item.get("syncId") or "").strip()
                 if not sid:
                     continue
                 inc_updated = int(item.get("updatedAt") or server_time)
+                stored_updated = max(inc_updated, server_time)
                 existing = conn.execute(
                     "SELECT updated_at FROM shift_presets WHERE sync_id = ?", (sid,)
                 ).fetchone()
@@ -343,7 +354,7 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                             1 if item.get("reminderEnabled") else 0,
                             int(item.get("reminderMinutesBefore", 60)),
                             int(item.get("sortOrder", 0)),
-                            inc_updated,
+                            stored_updated,
                             1 if item.get("deleted") else 0,
                         ),
                     )
@@ -355,6 +366,7 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                 if not sid:
                     continue
                 inc_updated = int(item.get("updatedAt") or server_time)
+                stored_updated = max(inc_updated, server_time)
                 existing = conn.execute(
                     "SELECT updated_at FROM secondary_tags WHERE sync_id = ?", (sid,)
                 ).fetchone()
@@ -375,7 +387,7 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                             str(item.get("name", "")).strip() or "Tag",
                             str(item.get("shortCode", "")).strip()[:3].upper() or "TG",
                             int(item.get("colorArgb", 0xFFEC4899)),
-                            inc_updated,
+                            stored_updated,
                             1 if item.get("deleted") else 0,
                         ),
                     )
@@ -387,6 +399,7 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                     continue
                 epoch_day = int(item["dateEpochDay"])
                 inc_updated = int(item.get("updatedAt") or server_time)
+                stored_updated = max(inc_updated, server_time)
                 existing = conn.execute(
                     "SELECT updated_at FROM shift_assignments WHERE date_epoch_day = ?", (epoch_day,)
                 ).fetchone()
@@ -438,7 +451,7 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                             str(item.get("notes") or ""),
                             rem_en_val,
                             rem_min_val,
-                            inc_updated,
+                            stored_updated,
                             1 if item.get("deleted") else 0,
                         ),
                     )
@@ -450,15 +463,24 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                 if not sid:
                     continue
                 inc_updated = int(item.get("updatedAt") or server_time)
+                stored_updated = max(inc_updated, server_time)
+                raw_rule = item.get("recurrenceRule")
+                rule = str(raw_rule).strip().upper() if raw_rule else None
+                if rule not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+                    rule = None
                 existing = conn.execute(
-                    "SELECT updated_at FROM events WHERE sync_id = ?", (sid,)
+                    "SELECT updated_at, recurrence_rule, deleted FROM events WHERE sync_id = ?", (sid,)
                 ).fetchone()
-                if existing is None or inc_updated >= existing["updated_at"]:
+                # Auto-heal recurring events that were previously synced to a v2.0 server (which dropped recurrence_rule)
+                backfill_recurrence = (
+                    existing is not None
+                    and not existing["deleted"]
+                    and not item.get("deleted")
+                    and existing["recurrence_rule"] is None
+                    and rule is not None
+                )
+                if existing is None or inc_updated >= existing["updated_at"] or backfill_recurrence:
                     rem_min = item.get("reminderMinutes")
-                    raw_rule = item.get("recurrenceRule")
-                    rule = str(raw_rule).strip().upper() if raw_rule else None
-                    if rule not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
-                        rule = None
                     raw_until = item.get("recurrenceUntilMillis")
                     until_ms = None if raw_until is None else int(raw_until)
                     conn.execute(
@@ -494,7 +516,7 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                             None if rem_min is None else int(rem_min),
                             rule,
                             until_ms,
-                            inc_updated,
+                            stored_updated,
                             1 if item.get("deleted") else 0,
                         ),
                     )
@@ -535,6 +557,7 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
             return {
                 "serverTime": server_time,
                 "serverName": SERVER_NAME,
+                "serverVersion": SERVER_VERSION,
                 "accepted": accepted,
                 "presets": out_presets,
                 "secondaryTags": out_tags,
@@ -829,8 +852,13 @@ class CalendarSHandler(BaseHTTPRequestHandler):
             if body is None:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON sync payload"})
                 return
-            result = perform_sync(body)
-            self._send_json(HTTPStatus.OK, result)
+            try:
+                result = perform_sync(body)
+                self._send_json(HTTPStatus.OK, result)
+            except Exception as exc:
+                import traceback
+                traceback.print_exc()
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Sync error: {exc}"})
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})

@@ -269,7 +269,7 @@ final class CalendarStore: ObservableObject {
         }
 
         let pushEvents: [NasEventDto] = eventsById.values
-            .filter { forceFull || lastSync == 0 || $0.updatedAt > lastSync }
+            .filter { forceFull || lastSync == 0 || $0.updatedAt > lastSync || (!$0.deleted && $0.recurrenceRule != nil) }
             .map {
                 NasEventDto(
                     syncId: $0.id,

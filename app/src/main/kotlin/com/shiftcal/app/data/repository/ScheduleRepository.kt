@@ -570,7 +570,9 @@ class ScheduleRepository(
             }
 
         val pushEvents = allEvents
-            .filter { forceFull || lastSyncAt == 0L || it.updatedAt > lastSyncAt }
+            .filter {
+                forceFull || lastSyncAt == 0L || it.updatedAt > lastSyncAt || (!it.deleted && it.recurrenceRule != null)
+            }
             .map {
                 NasEventDto(
                     syncId = it.syncId,
