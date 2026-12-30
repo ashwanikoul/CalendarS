@@ -140,9 +140,27 @@
   .month-title { font-family: var(--mono); font-size: 22px; font-weight: 400; letter-spacing: -0.02em; margin: 0; }
   .nav-pills { display: flex; gap: 6px; align-items: center; }
 
+  .pager-viewport {
+    position: relative; flex: 1; display: flex; flex-direction: column;
+    overflow: hidden; border-radius: var(--radius); overscroll-behavior: contain;
+  }
+  .pager-viewport.vertical-pager { touch-action: pan-x; }
+  .pager-viewport.horizontal-pager { touch-action: pan-y; }
   .card {
     background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--radius); overflow: hidden; flex: 1; display: flex; flex-direction: column;
+  }
+  .pager-card {
+    position: relative; z-index: 2; will-change: transform;
+  }
+  .pager-peek {
+    position: absolute; inset: 0; z-index: 1; pointer-events: none; will-change: transform;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.22);
+  }
+  .peek-month-banner {
+    font-family: var(--mono); font-size: 16px; font-weight: 500; letter-spacing: -0.02em;
+    padding: 9px 14px 7px; border-bottom: 1px solid var(--border);
+    background: var(--surface); color: var(--primary);
   }
   .weekdays {
     display: grid; grid-template-columns: repeat(7, 1fr);
@@ -312,7 +330,7 @@
         <span class="today-dot">·</span>
         <span class="today-date" id="todayDate"></span>
       </div>
-      <span class="ver-badge" id="verBadge">v2.3</span>
+      <span class="ver-badge" id="verBadge">v2.4</span>
     </div>
     <div class="header-actions">
       <button class="icon-btn" id="newEventTopBtn">+ Event</button>
@@ -346,7 +364,10 @@
 
     <div id="paintBar" class="paint-bar hidden"></div>
 
-    <div class="card" id="mainCard"></div>
+    <div class="pager-viewport vertical-pager" id="pagerViewport">
+      <div class="card pager-card" id="mainCard"></div>
+      <div class="card pager-peek hidden" id="peekCard"></div>
+    </div>
   </main>
 
   <footer class="bottom-nav" id="bottomNav">
@@ -445,7 +466,7 @@ function versionSupportsRecurrence(ver) {
 function updateServerVersionUi(ver) {
   if (ver) state.serverVersion = String(ver);
   const badge = document.getElementById('verBadge');
-  if (badge) badge.textContent = state.serverVersion ? `UI v2.3 · NAS v${state.serverVersion}` : 'UI v2.3';
+  if (badge) badge.textContent = state.serverVersion ? `UI v2.4 · NAS v${state.serverVersion}` : 'UI v2.4';
   const warn = document.getElementById('serverWarnBanner');
   if (!warn) return;
   if (state.serverVersion && !versionSupportsRecurrence(state.serverVersion)) {
@@ -617,6 +638,10 @@ function renderAll() {
 
   renderPaintBar();
 
+  const vp = document.getElementById('pagerViewport');
+  vp.classList.toggle('vertical-pager', state.viewMode === 'month');
+  vp.classList.toggle('horizontal-pager', state.viewMode === 'week' || state.viewMode === 'day');
+
   if (state.viewMode === 'month') renderMonthView();
   else if (state.viewMode === 'week') renderWeekView();
   else if (state.viewMode === 'day') renderDayView();
@@ -653,6 +678,68 @@ function renderPaintBar() {
   pb.appendChild(clr);
 }
 
+function offsetYearMonth(year, month0, delta) {
+  let y = year, m = month0 + delta;
+  while (m < 0) { m += 12; y--; }
+  while (m > 11) { m -= 12; y++; }
+  return { y, m0: m };
+}
+
+function buildMonthCardInnerHtml(year, month0, showBanner = false) {
+  const firstDow = (new Date(year, month0, 1).getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month0 + 1, 0).getDate();
+  const totalCells = firstDow + daysInMonth > 35 ? 42 : 35;
+  const firstEpoch = dateToEpochDay(year, month0, 1) - firstDow;
+  const todayEd = todayEpochDay();
+  const bannerLabel = new Date(year, month0, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+
+  let cellsHtml = '';
+  for (let i = 0; i < totalCells; i++) {
+    const ed = firstEpoch + i;
+    const { y, m0, d } = epochDayToDate(ed);
+    const inMonth = (y === year && m0 === month0);
+    const resolved = resolveShift(ed);
+    const shift = resolved?.shift || null;
+    const prevShift = resolveShift(ed - 1)?.shift || null;
+    const spill = prevShift && !prevShift.isAllDay && prevShift.isOvernight ? prevShift : null;
+    const evs = eventsForEpochDay(ed);
+
+    let styleAttr = '';
+    if (shift) {
+      styleAttr = ` style="background:${argbToRgba(shift.color, state.theme === 'dark' ? 0.20 : 0.16)};border-color:${argbToRgba(shift.color, 0.42)}"`;
+    }
+    const cls = 'cell' + (inMonth ? '' : ' outside') + (ed === todayEd ? ' today' : '');
+    let inner = `<div class="date-num">${d}</div>`;
+    if (shift || resolved?.tagCode) {
+      inner += `<div class="pill-row">`;
+      if (shift) {
+        inner += `<div class="shift-pill" style="background:${argbToHex(shift.color)};color:${readableText(shift.color)}">${shift.isOvernight ? '☾ ' : ''}${esc(shift.code)}</div>`;
+      }
+      if (resolved?.tagCode) {
+        const tc = resolved.tagColor || 0xFFEC4899;
+        inner += `<div class="tag-pill" style="background:${argbToHex(tc)};color:${readableText(tc)}">${esc(resolved.tagCode)}</div>`;
+      }
+      inner += `</div>`;
+    }
+    if (spill) inner += `<div class="spill">→${fmtMin(spill.endMinute)}</div>`;
+    evs.slice(0, 4).forEach(ev => {
+      const prefix = ev.recurrenceRule ? '↻ ' : '';
+      inner += `<div class="event-pill" style="background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)}">${prefix}${esc(ev.title)}</div>`;
+    });
+    if (evs.length > 4) inner += `<div class="spill">+${evs.length - 4}</div>`;
+    cellsHtml += `<div class="${cls}" data-ed="${ed}"${styleAttr}>${inner}</div>`;
+  }
+
+  return `
+    ${showBanner ? `<div class="peek-month-banner">${esc(bannerLabel)}</div>` : ''}
+    <div class="weekdays">
+      <div>MON</div><div>TUE</div><div>WED</div><div>THU</div><div>FRI</div>
+      <div class="wknd">SAT</div><div class="wknd">SUN</div>
+    </div>
+    <div class="grid">${cellsHtml}</div>
+  `;
+}
+
 function renderMonthView() {
   const now = new Date();
   const mDate = new Date(state.viewYear, state.viewMonth, 1);
@@ -662,126 +749,16 @@ function renderMonthView() {
   document.getElementById('bottomPeriodTitle').textContent = mDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 
   const card = document.getElementById('mainCard');
-  card.innerHTML = `
-    <div class="weekdays">
-      <div>MON</div><div>TUE</div><div>WED</div><div>THU</div><div>FRI</div>
-      <div class="wknd">SAT</div><div class="wknd">SUN</div>
-    </div>
-    <div class="grid" id="monthGrid"></div>
-  `;
-  const grid = document.getElementById('monthGrid');
-  const firstDow = (new Date(state.viewYear, state.viewMonth, 1).getDay() + 6) % 7;
-  const daysInMonth = new Date(state.viewYear, state.viewMonth + 1, 0).getDate();
-  const totalCells = firstDow + daysInMonth > 35 ? 42 : 35;
-  const firstEpoch = dateToEpochDay(state.viewYear, state.viewMonth, 1) - firstDow;
-  const todayEd = todayEpochDay();
-
-  for (let i = 0; i < totalCells; i++) {
-    const ed = firstEpoch + i;
-    const { y, m0, d } = epochDayToDate(ed);
-    const inMonth = (y === state.viewYear && m0 === state.viewMonth);
-    const resolved = resolveShift(ed);
-    const shift = resolved?.shift || null;
-    const prevShift = resolveShift(ed - 1)?.shift || null;
-    const spill = prevShift && !prevShift.isAllDay && prevShift.isOvernight ? prevShift : null;
-    const evs = eventsForEpochDay(ed);
-
-    const cell = document.createElement('div');
-    cell.className = 'cell' + (inMonth ? '' : ' outside') + (ed === todayEd ? ' today' : '');
-    if (shift) {
-      cell.style.background = argbToRgba(shift.color, state.theme === 'dark' ? 0.20 : 0.16);
-      cell.style.borderColor = argbToRgba(shift.color, 0.42);
-    }
-
-    let html = `<div class="date-num">${d}</div>`;
-    if (shift || resolved?.tagCode) {
-      html += `<div class="pill-row">`;
-      if (shift) {
-        html += `<div class="shift-pill" style="background:${argbToHex(shift.color)};color:${readableText(shift.color)}">${shift.isOvernight ? '☾ ' : ''}${esc(shift.code)}</div>`;
-      }
-      if (resolved?.tagCode) {
-        const tc = resolved.tagColor || 0xFFEC4899;
-        html += `<div class="tag-pill" style="background:${argbToHex(tc)};color:${readableText(tc)}">${esc(resolved.tagCode)}</div>`;
-      }
-      html += `</div>`;
-    }
-    if (spill) html += `<div class="spill">→${fmtMin(spill.endMinute)}</div>`;
-    evs.slice(0, 4).forEach(ev => {
-      const prefix = ev.recurrenceRule ? '↻ ' : '';
-      html += `<div class="event-pill" style="background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)}">${prefix}${esc(ev.title)}</div>`;
-    });
-    if (evs.length > 4) html += `<div class="spill">+${evs.length - 4}</div>`;
-    cell.innerHTML = html;
-    cell.onclick = () => onCellClick(ed);
-    grid.appendChild(cell);
-  }
+  card.innerHTML = buildMonthCardInnerHtml(state.viewYear, state.viewMonth, false);
+  card.querySelectorAll('.cell[data-ed]').forEach(cell => {
+    cell.onclick = () => {
+      if (Date.now() < pager.suppressClickUntil) return;
+      onCellClick(Number(cell.dataset.ed));
+    };
+  });
 }
 
-function renderWeekView() {
-  const days = weekEpochDays(state.selectedEpochDay);
-  const f = epochDayToDate(days[0]), l = epochDayToDate(days[6]);
-  const fStr = new Date(f.y, f.m0, f.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  const lStr = new Date(l.y, l.m0, l.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  document.getElementById('monthTitle').textContent = `${fStr} – ${lStr}`;
-  document.getElementById('bottomPeriodTitle').textContent = `${fStr} – ${lStr}`;
-
-  const todayEd = todayEpochDay();
-  const card = document.getElementById('mainCard');
-  card.innerHTML = `
-    <div class="timeline-head">
-      <div></div>
-      ${days.map(ed => {
-        const p = epochDayToDate(ed);
-        const dt = new Date(p.y, p.m0, p.d);
-        const wd = dt.toLocaleDateString(undefined, { weekday: 'short' });
-        const shift = resolveShift(ed)?.shift;
-        return `<div class="wk-head-cell ${ed === todayEd ? 'today' : ''}" onclick="openDayModal(${ed})">
-          <span style="font-size:10px;color:var(--muted)">${wd}</span>
-          <span style="font-size:13px;font-weight:700">${p.d}</span>
-          ${shift ? `<span class="shift-pill" style="background:${argbToHex(shift.color)};color:${readableText(shift.color)};font-size:9px">${esc(shift.code)}</span>` : ''}
-        </div>`;
-      }).join('')}
-    </div>
-    <div class="timeline-scroll" id="tlScroll">
-      <div class="timeline-body" id="tlBody"></div>
-    </div>
-  `;
-  buildTimelineColumns(document.getElementById('tlBody'), days, false);
-  document.getElementById('tlScroll').scrollTop = 6 * 52;
-}
-
-function renderDayView() {
-  const ed = state.selectedEpochDay;
-  const p = epochDayToDate(ed);
-  const dt = new Date(p.y, p.m0, p.d);
-  const title = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
-  document.getElementById('monthTitle').textContent = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
-  document.getElementById('bottomPeriodTitle').textContent = title;
-
-  const resolved = resolveShift(ed);
-  const shift = resolved?.shift;
-  const allDayEvs = eventsForEpochDay(ed).filter(e => e.isAllDay);
-  const card = document.getElementById('mainCard');
-  card.innerHTML = `
-    <div style="padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;background:${shift ? argbToRgba(shift.color, 0.16) : 'var(--weekday-bg)'}">
-      <div style="cursor:pointer" onclick="openDayModal(${ed})">
-        <div style="font-weight:700;font-size:15px">${esc(title)}</div>
-        <div style="font-size:12.5px;color:var(--muted)">${shift ? `${esc(shift.title)} · ${shift.isAllDay ? 'All day' : fmtMin(shift.startMinute) + ' – ' + fmtMin(shift.endMinute)}` : 'No shift assigned · Click to assign'}</div>
-      </div>
-      <button class="btn btn-primary" onclick="openEventModal(${ed})">+ Event</button>
-    </div>
-    ${allDayEvs.length ? `<div style="padding:8px 14px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--border)">
-      ${allDayEvs.map(ev => `<button class="chip" style="background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)};border:none" onclick="openEventModal(${ed}, '${ev.syncId}')">${ev.recurrenceRule ? '↻ ' : ''}${esc(ev.title)}</button>`).join('')}
-    </div>` : ''}
-    <div class="timeline-scroll" id="tlScroll">
-      <div class="timeline-body day-only" id="tlBody"></div>
-    </div>
-  `;
-  buildTimelineColumns(document.getElementById('tlBody'), [ed], true);
-  document.getElementById('tlScroll').scrollTop = 7 * 52;
-}
-
-function buildTimelineColumns(container, days, isSingleDay) {
+function buildTimelineColumnsHtml(days, isSingleDay) {
   const hourH = 52;
   let html = `<div class="time-gutter">`;
   for (let h = 0; h < 24; h++) {
@@ -792,7 +769,7 @@ function buildTimelineColumns(container, days, isSingleDay) {
     const shift = resolveShift(ed)?.shift;
     const prevShift = resolveShift(ed - 1)?.shift;
     const evs = eventsForEpochDay(ed).filter(e => !e.isAllDay);
-    html += `<div class="day-col" onclick="openDayModal(${ed})">`;
+    html += `<div class="day-col" onclick="if(Date.now()>=pager.suppressClickUntil)openDayModal(${ed})">`;
     for (let h = 0; h < 24; h++) html += `<div class="hour-line" style="top:${h * hourH}px"></div>`;
     if (prevShift && !prevShift.isAllDay && prevShift.isOvernight && prevShift.endMinute > 0) {
       const hPx = (prevShift.endMinute / 60) * hourH;
@@ -811,11 +788,87 @@ function buildTimelineColumns(container, days, isSingleDay) {
       const topPx = (startMin / 60) * hourH;
       const hPx = Math.max(22, (durMin / 60) * hourH);
       const prefix = ev.recurrenceRule ? '↻ ' : '';
-      html += `<div class="ev-block" style="top:${topPx}px;height:${hPx}px;background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)}" onclick="event.stopPropagation();openEventModal(${ed}, '${ev.syncId}')">${prefix}${esc(ev.title)}</div>`;
+      html += `<div class="ev-block" style="top:${topPx}px;height:${hPx}px;background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)}" onclick="event.stopPropagation();if(Date.now()>=pager.suppressClickUntil)openEventModal(${ed}, '${ev.syncId}')">${prefix}${esc(ev.title)}</div>`;
     }
     html += `</div>`;
   }
-  container.innerHTML = html;
+  return html;
+}
+
+function buildWeekCardInnerHtml(anchorEd, isPeek = false) {
+  const days = weekEpochDays(anchorEd);
+  const todayEd = todayEpochDay();
+  return `
+    <div class="timeline-head">
+      <div></div>
+      ${days.map(ed => {
+        const p = epochDayToDate(ed);
+        const dt = new Date(p.y, p.m0, p.d);
+        const wd = dt.toLocaleDateString(undefined, { weekday: 'short' });
+        const shift = resolveShift(ed)?.shift;
+        return `<div class="wk-head-cell ${ed === todayEd ? 'today' : ''}" onclick="if(Date.now()>=pager.suppressClickUntil)openDayModal(${ed})">
+          <span style="font-size:10px;color:var(--muted)">${wd}</span>
+          <span style="font-size:13px;font-weight:700">${p.d}</span>
+          ${shift ? `<span class="shift-pill" style="background:${argbToHex(shift.color)};color:${readableText(shift.color)};font-size:9px">${esc(shift.code)}</span>` : ''}
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="timeline-scroll" ${isPeek ? '' : 'id="tlScroll"'}>
+      <div class="timeline-body">${buildTimelineColumnsHtml(days, false)}</div>
+    </div>
+  `;
+}
+
+function renderWeekView(preserveScrollTop = null) {
+  const days = weekEpochDays(state.selectedEpochDay);
+  const f = epochDayToDate(days[0]), l = epochDayToDate(days[6]);
+  const fStr = new Date(f.y, f.m0, f.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const lStr = new Date(l.y, l.m0, l.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  document.getElementById('monthTitle').textContent = `${fStr} – ${lStr}`;
+  document.getElementById('bottomPeriodTitle').textContent = `${fStr} – ${lStr}`;
+
+  const card = document.getElementById('mainCard');
+  card.innerHTML = buildWeekCardInnerHtml(state.selectedEpochDay, false);
+  const sc = document.getElementById('tlScroll');
+  if (sc) sc.scrollTop = preserveScrollTop !== null ? preserveScrollTop : 6 * 52;
+}
+
+function buildDayCardInnerHtml(ed, isPeek = false) {
+  const p = epochDayToDate(ed);
+  const dt = new Date(p.y, p.m0, p.d);
+  const title = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+  const resolved = resolveShift(ed);
+  const shift = resolved?.shift;
+  const allDayEvs = eventsForEpochDay(ed).filter(e => e.isAllDay);
+  return `
+    <div style="padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;background:${shift ? argbToRgba(shift.color, 0.16) : 'var(--weekday-bg)'}">
+      <div style="cursor:pointer" onclick="if(Date.now()>=pager.suppressClickUntil)openDayModal(${ed})">
+        <div style="font-weight:700;font-size:15px">${esc(title)}</div>
+        <div style="font-size:12.5px;color:var(--muted)">${shift ? `${esc(shift.title)} · ${shift.isAllDay ? 'All day' : fmtMin(shift.startMinute) + ' – ' + fmtMin(shift.endMinute)}` : 'No shift assigned · Click to assign'}</div>
+      </div>
+      <button class="btn btn-primary" onclick="openEventModal(${ed})">+ Event</button>
+    </div>
+    ${allDayEvs.length ? `<div style="padding:8px 14px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--border)">
+      ${allDayEvs.map(ev => `<button class="chip" style="background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)};border:none" onclick="openEventModal(${ed}, '${ev.syncId}')">${ev.recurrenceRule ? '↻ ' : ''}${esc(ev.title)}</button>`).join('')}
+    </div>` : ''}
+    <div class="timeline-scroll" ${isPeek ? '' : 'id="tlScroll"'}>
+      <div class="timeline-body day-only">${buildTimelineColumnsHtml([ed], true)}</div>
+    </div>
+  `;
+}
+
+function renderDayView(preserveScrollTop = null) {
+  const ed = state.selectedEpochDay;
+  const p = epochDayToDate(ed);
+  const dt = new Date(p.y, p.m0, p.d);
+  const title = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+  document.getElementById('monthTitle').textContent = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  document.getElementById('bottomPeriodTitle').textContent = title;
+
+  const card = document.getElementById('mainCard');
+  card.innerHTML = buildDayCardInnerHtml(ed, false);
+  const sc = document.getElementById('tlScroll');
+  if (sc) sc.scrollTop = preserveScrollTop !== null ? preserveScrollTop : 7 * 52;
 }
 
 function renderRecurringView() {
@@ -1302,7 +1355,7 @@ function openNasInfoModal() {
   const origin = window.location.origin;
   const icsUrl = `${origin}/api/calendar.ics?token=${encodeURIComponent(state.token)}`;
   openModal(`
-    <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">UI v2.3 · NAS v${esc(state.serverVersion || '?')}</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
+    <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">UI v2.4 · NAS v${esc(state.serverVersion || '?')}</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
     <div class="field"><label>Server URL (enter in CalendarS Android / iOS Settings)</label><input readonly value="${esc(origin)}" onclick="this.select()" /></div>
     <div class="field"><label>Sync Token (or pair using your Passphrase)</label><input readonly value="${esc(state.token)}" onclick="this.select()" /></div>
     <div class="field"><label>Read-Only iCalendar (.ics) Feed URL (includes Recurring RRULEs)</label><input readonly value="${esc(icsUrl)}" onclick="this.select()" /></div>
@@ -1323,22 +1376,312 @@ window.signOut = () => {
   state.token = ''; localStorage.removeItem('calendars_token'); closeModal(); showLogin();
 };
 
-function movePeriod(delta) {
+const CARD_GAP = 16;
+const pager = {
+  tracking: false,
+  locked: false,
+  axis: null, // 'y' for Month vertical, 'x' for Week/Day two-finger horizontal
+  startX: 0,
+  startY: 0,
+  startTime: 0,
+  dx: 0,
+  dy: 0,
+  peekDir: 0,
+  animating: false,
+  suppressClickUntil: 0,
+  wheelAccX: 0,
+  wheelAccY: 0,
+  wheelCooldownUntil: 0,
+  wheelResetTimer: null
+};
+
+function commitPeriodDelta(delta, preserveScrollTop = null) {
   if (state.viewMode === 'month') {
-    state.viewMonth += delta;
-    if (state.viewMonth < 0) { state.viewMonth = 11; state.viewYear--; }
-    if (state.viewMonth > 11) { state.viewMonth = 0; state.viewYear++; }
+    const next = offsetYearMonth(state.viewYear, state.viewMonth, delta);
+    state.viewYear = next.y;
+    state.viewMonth = next.m0;
+    renderMonthView();
   } else if (state.viewMode === 'week') {
     state.selectedEpochDay += delta * 7;
     const p = epochDayToDate(state.selectedEpochDay);
     state.viewYear = p.y; state.viewMonth = p.m0;
+    renderWeekView(preserveScrollTop);
   } else if (state.viewMode === 'day') {
     state.selectedEpochDay += delta;
     const p = epochDayToDate(state.selectedEpochDay);
     state.viewYear = p.y; state.viewMonth = p.m0;
+    renderDayView(preserveScrollTop);
   }
-  renderAll();
 }
+
+function populatePeekCard(dir) {
+  const peek = document.getElementById('peekCard');
+  const curScroll = document.getElementById('tlScroll')?.scrollTop ?? null;
+  if (state.viewMode === 'month') {
+    const next = offsetYearMonth(state.viewYear, state.viewMonth, dir);
+    peek.innerHTML = buildMonthCardInnerHtml(next.y, next.m0, true);
+  } else if (state.viewMode === 'week') {
+    peek.innerHTML = buildWeekCardInnerHtml(state.selectedEpochDay + dir * 7, true);
+    const ps = peek.querySelector('.timeline-scroll');
+    if (ps && curScroll !== null) ps.scrollTop = curScroll;
+  } else if (state.viewMode === 'day') {
+    peek.innerHTML = buildDayCardInnerHtml(state.selectedEpochDay + dir, true);
+    const ps = peek.querySelector('.timeline-scroll');
+    if (ps && curScroll !== null) ps.scrollTop = curScroll;
+  }
+  peek.classList.remove('hidden');
+  pager.peekDir = dir;
+}
+
+function resetPagerVisuals() {
+  const mainCard = document.getElementById('mainCard');
+  const peek = document.getElementById('peekCard');
+  mainCard.style.transition = '';
+  mainCard.style.transform = '';
+  mainCard.style.opacity = '';
+  peek.style.transition = '';
+  peek.style.transform = '';
+  peek.classList.add('hidden');
+  peek.innerHTML = '';
+  pager.peekDir = 0;
+  pager.animating = false;
+}
+
+function animatePeriodChange(delta) {
+  if (pager.animating || state.viewMode === 'recurring' || !delta) return;
+  pager.animating = true;
+  const vp = document.getElementById('pagerViewport');
+  const mainCard = document.getElementById('mainCard');
+  const peek = document.getElementById('peekCard');
+  const curScroll = document.getElementById('tlScroll')?.scrollTop ?? null;
+  const isVert = state.viewMode === 'month';
+  const span = (isVert ? vp.clientHeight : vp.clientWidth) + CARD_GAP;
+
+  populatePeekCard(delta);
+  mainCard.style.transition = 'none';
+  peek.style.transition = 'none';
+  mainCard.style.transform = 'translate3d(0,0,0) scale(1)';
+  peek.style.transform = isVert
+    ? `translate3d(0, ${delta * span}px, 0)`
+    : `translate3d(${delta * span}px, 0, 0)`;
+
+  // Force layout before animating
+  void vp.offsetHeight;
+
+  const ease = 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease';
+  mainCard.style.transition = ease;
+  peek.style.transition = 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)';
+  mainCard.style.transform = isVert
+    ? `translate3d(0, ${-delta * span}px, 0) scale(0.975)`
+    : `translate3d(${-delta * span}px, 0, 0) scale(0.985)`;
+  mainCard.style.opacity = '0.75';
+  peek.style.transform = 'translate3d(0,0,0)';
+
+  setTimeout(() => {
+    commitPeriodDelta(delta, curScroll);
+    resetPagerVisuals();
+  }, 290);
+}
+
+function movePeriod(delta) {
+  animatePeriodChange(delta);
+}
+
+(function attachPagerGestures() {
+  const vp = document.getElementById('pagerViewport');
+  const mainCard = document.getElementById('mainCard');
+  const peek = document.getElementById('peekCard');
+
+  function modalOpen() {
+    return !document.getElementById('modalRoot').classList.contains('hidden');
+  }
+
+  function touchCenter(touches) {
+    if (touches.length >= 2) {
+      return {
+        x: (touches[0].clientX + touches[1].clientX) / 2,
+        y: (touches[0].clientY + touches[1].clientY) / 2
+      };
+    }
+    return { x: touches[0].clientX, y: touches[0].clientY };
+  }
+
+  vp.addEventListener('touchstart', (e) => {
+    if (pager.animating || modalOpen() || state.viewMode === 'recurring') return;
+    if (state.viewMode === 'month') {
+      if (e.touches.length < 1 || e.touches.length > 2) return;
+      const c = touchCenter(e.touches);
+      pager.tracking = true;
+      pager.locked = false;
+      pager.axis = 'y';
+      pager.startX = c.x; pager.startY = c.y;
+      pager.startTime = Date.now();
+      pager.dx = 0; pager.dy = 0; pager.peekDir = 0;
+    } else if (state.viewMode === 'week' || state.viewMode === 'day') {
+      // Strictly two-finger horizontal swipe in Week & Day views
+      if (e.touches.length === 2) {
+        const c = touchCenter(e.touches);
+        pager.tracking = true;
+        pager.locked = false;
+        pager.axis = 'x';
+        pager.startX = c.x; pager.startY = c.y;
+        pager.startTime = Date.now();
+        pager.dx = 0; pager.dy = 0; pager.peekDir = 0;
+      }
+    }
+  }, { passive: true });
+
+  vp.addEventListener('touchmove', (e) => {
+    if (!pager.tracking || pager.animating || modalOpen()) return;
+    if (pager.axis === 'x' && e.touches.length !== 2) return;
+    const c = touchCenter(e.touches);
+    const dx = c.x - pager.startX;
+    const dy = c.y - pager.startY;
+    pager.dx = dx; pager.dy = dy;
+
+    if (!pager.locked) {
+      if (pager.axis === 'y') {
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          pager.locked = true;
+        } else if (Math.abs(dx) > 14) {
+          pager.tracking = false;
+          return;
+        } else {
+          return;
+        }
+      } else if (pager.axis === 'x') {
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.05) {
+          pager.locked = true;
+        } else if (Math.abs(dy) > 22) {
+          pager.tracking = false;
+          return;
+        } else {
+          return;
+        }
+      }
+    }
+
+    e.preventDefault();
+    mainCard.style.transition = 'none';
+    peek.style.transition = 'none';
+
+    if (pager.axis === 'y') {
+      const dir = dy < 0 ? 1 : -1; // swipe up -> next month (+1), swipe down -> prev month (-1)
+      if (pager.peekDir !== dir) populatePeekCard(dir);
+      const span = vp.clientHeight + CARD_GAP;
+      const scale = Math.max(0.965, 1 - Math.abs(dy) / 3600);
+      mainCard.style.transform = `translate3d(0, ${dy}px, 0) scale(${scale})`;
+      peek.style.transform = `translate3d(0, ${dir * span + dy}px, 0)`;
+    } else {
+      const dir = dx < 0 ? 1 : -1; // two-finger swipe left -> next week/day (+1), right -> prev (-1)
+      if (pager.peekDir !== dir) populatePeekCard(dir);
+      const span = vp.clientWidth + CARD_GAP;
+      const scale = Math.max(0.975, 1 - Math.abs(dx) / 4200);
+      mainCard.style.transform = `translate3d(${dx}px, 0, 0) scale(${scale})`;
+      peek.style.transform = `translate3d(${dir * span + dx}px, 0, 0)`;
+    }
+  }, { passive: false });
+
+  function finishTouchDrag() {
+    if (!pager.tracking) return;
+    const wasLocked = pager.locked;
+    const axis = pager.axis;
+    const deltaPx = axis === 'y' ? pager.dy : pager.dx;
+    const dir = pager.peekDir;
+    const elapsed = Math.max(1, Date.now() - pager.startTime);
+    pager.tracking = false;
+    pager.locked = false;
+
+    if (!wasLocked || !dir) {
+      if (pager.peekDir) resetPagerVisuals();
+      return;
+    }
+
+    pager.suppressClickUntil = Date.now() + 360;
+    pager.animating = true;
+    const curScroll = document.getElementById('tlScroll')?.scrollTop ?? null;
+    const size = axis === 'y' ? vp.clientHeight : vp.clientWidth;
+    const span = size + CARD_GAP;
+    const velocity = Math.abs(deltaPx) / elapsed;
+    const shouldCommit = Math.abs(deltaPx) > Math.min(90, size * 0.16) || velocity > 0.35;
+
+    const ease = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease';
+    mainCard.style.transition = ease;
+    peek.style.transition = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)';
+
+    if (shouldCommit) {
+      mainCard.style.transform = axis === 'y'
+        ? `translate3d(0, ${-dir * span}px, 0) scale(0.97)`
+        : `translate3d(${-dir * span}px, 0, 0) scale(0.98)`;
+      mainCard.style.opacity = '0.75';
+      peek.style.transform = 'translate3d(0,0,0)';
+      setTimeout(() => {
+        commitPeriodDelta(dir, curScroll);
+        resetPagerVisuals();
+      }, 270);
+    } else {
+      mainCard.style.transform = 'translate3d(0,0,0) scale(1)';
+      mainCard.style.opacity = '1';
+      peek.style.transform = axis === 'y'
+        ? `translate3d(0, ${dir * span}px, 0)`
+        : `translate3d(${dir * span}px, 0, 0)`;
+      setTimeout(resetPagerVisuals, 270);
+    }
+  }
+
+  vp.addEventListener('touchend', (e) => {
+    if (pager.axis === 'x' && e.touches.length < 2) finishTouchDrag();
+    else if (pager.axis === 'y' && e.touches.length === 0) finishTouchDrag();
+  }, { passive: true });
+  vp.addEventListener('touchcancel', finishTouchDrag, { passive: true });
+
+  // Trackpad two-finger swipe (macOS / laptop touchpads):
+  // - Month view: vertical two-finger swipe up/down -> next/prev month
+  // - Week / Day view: horizontal two-finger swipe left/right -> next/prev week/day
+  vp.addEventListener('wheel', (e) => {
+    if (modalOpen() || state.viewMode === 'recurring') return;
+    const absX = Math.abs(e.deltaX), absY = Math.abs(e.deltaY);
+    if (state.viewMode === 'month' && absY > absX && absY > 2) {
+      e.preventDefault();
+      if (pager.animating || Date.now() < pager.wheelCooldownUntil) return;
+      pager.wheelAccY += e.deltaY;
+      clearTimeout(pager.wheelResetTimer);
+      pager.wheelResetTimer = setTimeout(() => { pager.wheelAccY = 0; }, 160);
+      if (Math.abs(pager.wheelAccY) >= 70) {
+        const dir = pager.wheelAccY > 0 ? 1 : -1;
+        pager.wheelAccY = 0;
+        pager.wheelCooldownUntil = Date.now() + 420;
+        animatePeriodChange(dir);
+      }
+    } else if ((state.viewMode === 'week' || state.viewMode === 'day') && absX > absY && absX > 2) {
+      e.preventDefault();
+      if (pager.animating || Date.now() < pager.wheelCooldownUntil) return;
+      pager.wheelAccX += e.deltaX;
+      clearTimeout(pager.wheelResetTimer);
+      pager.wheelResetTimer = setTimeout(() => { pager.wheelAccX = 0; }, 160);
+      if (Math.abs(pager.wheelAccX) >= 65) {
+        const dir = pager.wheelAccX > 0 ? 1 : -1;
+        pager.wheelAccX = 0;
+        pager.wheelCooldownUntil = Date.now() + 420;
+        animatePeriodChange(dir);
+      }
+    }
+  }, { passive: false });
+
+  // Keyboard arrow navigation when no modal/input is focused
+  document.addEventListener('keydown', (e) => {
+    if (modalOpen() || state.viewMode === 'recurring') return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (state.viewMode === 'month') {
+      if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); animatePeriodChange(1); }
+      else if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); animatePeriodChange(-1); }
+    } else if (state.viewMode === 'week' || state.viewMode === 'day') {
+      if (e.key === 'ArrowRight') { e.preventDefault(); animatePeriodChange(1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); animatePeriodChange(-1); }
+    }
+  });
+})();
 
 function showLogin() { document.getElementById('appView').classList.add('hidden'); document.getElementById('loginView').classList.remove('hidden'); }
 function showApp() { document.getElementById('loginView').classList.add('hidden'); document.getElementById('appView').classList.remove('hidden'); }
