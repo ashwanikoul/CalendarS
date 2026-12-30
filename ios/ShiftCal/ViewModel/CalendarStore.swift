@@ -648,6 +648,12 @@ final class CalendarStore: ObservableObject {
 
     // MARK: - Local / NAS Events CRUD
 
+    var recurringEvents: [LocalNasEvent] {
+        eventsById.values
+            .filter { !$0.deleted && $0.recurrenceRule != nil }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
     func eventRecurrenceRule(for id: String) -> String? {
         eventsById[id]?.recurrenceRule
     }

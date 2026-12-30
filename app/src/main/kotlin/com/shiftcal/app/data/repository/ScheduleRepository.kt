@@ -50,6 +50,8 @@ class ScheduleRepository(
 
     val presets: Flow<List<ShiftPreset>> = dao.observePresets().map { list -> list.map { it.toDomain() } }
     val secondaryTags: Flow<List<SecondaryTag>> = dao.observeSecondaryTags().map { list -> list.map { it.toDomain() } }
+    val recurringEvents: Flow<List<com.shiftcal.app.domain.model.CalendarEvent>> =
+        dao.observeRecurringEvents().map { list -> list.map { it.toCalendarEvent() } }
     val preferences: Flow<AppPreferences> = preferencesRepository.preferences
 
     fun observeSchedulesForDates(dates: List<LocalDate>): Flow<Map<LocalDate, DaySchedule>> {

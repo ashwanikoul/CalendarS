@@ -75,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.CalendarViewMode
 import com.shiftcal.app.domain.model.DaySchedule
+import com.shiftcal.app.domain.model.EventRecurrence
 import com.shiftcal.app.domain.model.ShiftPreset
 import com.shiftcal.app.domain.model.ShiftTimeUtils
 import com.shiftcal.app.ui.editor.CustomShiftDialog
@@ -120,6 +121,7 @@ fun ShiftCalApp(
     var showNewTagDialog by remember { mutableStateOf(false) }
     var editingEvent by remember { mutableStateOf<CalendarEvent?>(null) }
     var showNewEventDialog by remember { mutableStateOf(false) }
+    var defaultNewEventRecurrence by remember { mutableStateOf(EventRecurrence.NONE) }
 
     LaunchedEffect(state.snackbarMessage) {
         state.snackbarMessage?.let { msg ->
@@ -137,11 +139,18 @@ fun ShiftCalApp(
                 preferences = state.preferences,
                 presets = state.presets,
                 secondaryTags = state.secondaryTags,
+                recurringEvents = state.recurringEvents,
                 nasSyncStatus = state.nasSyncStatus,
                 onBack = { showSettings = false },
                 onAddPreset = { showNewPresetDialog = true },
                 onEditPreset = { editingPreset = it },
                 onDeletePreset = { viewModel.deletePreset(it) },
+                onAddRecurringEvent = {
+                    defaultNewEventRecurrence = EventRecurrence.WEEKLY
+                    showNewEventDialog = true
+                },
+                onEditRecurringEvent = { editingEvent = it },
+                onDeleteRecurringEvent = { viewModel.deleteLocalEvent(it) },
                 onAddSecondaryTag = { showNewTagDialog = true },
                 onDeleteSecondaryTag = { viewModel.deleteSecondaryTag(it) },
                 onWeekStartDayChange = { viewModel.setWeekStartDay(it) },
@@ -812,14 +821,17 @@ fun ShiftCalApp(
             EventEditorDialog(
                 date = state.selectedDate,
                 existingEvent = editingEvent,
+                defaultRecurrence = defaultNewEventRecurrence,
                 onDismiss = {
                     showNewEventDialog = false
                     editingEvent = null
+                    defaultNewEventRecurrence = EventRecurrence.NONE
                 },
                 onDelete = { eventId ->
                     viewModel.deleteLocalEvent(eventId)
                     showNewEventDialog = false
                     editingEvent = null
+                    defaultNewEventRecurrence = EventRecurrence.NONE
                 },
                 onSave = { eventId, title, desc, loc, startMs, endMs, allDay, colorArgb, remMins, recurrence, untilMs ->
                     viewModel.saveLocalEvent(
@@ -837,6 +849,7 @@ fun ShiftCalApp(
                     )
                     showNewEventDialog = false
                     editingEvent = null
+                    defaultNewEventRecurrence = EventRecurrence.NONE
                 },
             )
         }

@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject var store: CalendarStore
     let onAddPreset: () -> Void
     let onEditPreset: (ShiftPreset) -> Void
+    let onAddRecurringEvent: () -> Void
     let onAddTag: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -124,6 +125,41 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Shift Presets")
+                }
+
+                // 2b. Recurring Events
+                Section {
+                    if store.recurringEvents.isEmpty {
+                        Text("No recurring events yet. Add Daily, Weekly, Monthly, or Yearly events to auto-fill all matching dates.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(store.recurringEvents) { ev in
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Color(argb: ev.colorHex))
+                                    .frame(width: 12, height: 12)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ev.title).font(.subheadline.weight(.semibold))
+                                    Text("↻ \((ev.recurrenceRule ?? "").capitalized)")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                                Spacer()
+                                Button(role: .destructive) {
+                                    store.deleteLocalEvent(id: ev.id)
+                                } label: {
+                                    Image(systemName: "trash").foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Button(action: onAddRecurringEvent) {
+                        Label("Add Recurring Event", systemImage: "repeat.circle.fill")
+                    }
+                } header: {
+                    Text("Recurring Events")
                 }
 
                 // 3. Secondary Tags

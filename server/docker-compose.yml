@@ -14,3 +14,4 @@ services:
       TZ: "${TZ:-UTC}"
     volumes:
       - ./data:/data
+      - ./static:/app/static:ro

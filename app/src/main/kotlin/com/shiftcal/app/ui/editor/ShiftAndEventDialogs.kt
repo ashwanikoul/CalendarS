@@ -396,6 +396,7 @@ fun SecondaryTagDialog(
 fun EventEditorDialog(
     date: LocalDate,
     existingEvent: CalendarEvent?,
+    defaultRecurrence: EventRecurrence = EventRecurrence.NONE,
     onDismiss: () -> Unit,
     onDelete: ((Long) -> Unit)? = null,
     onSave: (
@@ -434,7 +435,7 @@ fun EventEditorDialog(
     var endMinute by remember { mutableIntStateOf(initEndMinute) }
     var reminderMinutes by remember { mutableStateOf<Int?>(existingEvent?.reminderMinutes ?: 15) }
     var colorArgb by remember { mutableLongStateOf(existingEvent?.colorArgb ?: ShiftPalette.options.first().argb) }
-    var recurrenceRule by remember { mutableStateOf(existingEvent?.recurrenceRule ?: EventRecurrence.NONE) }
+    var recurrenceRule by remember { mutableStateOf(existingEvent?.recurrenceRule ?: defaultRecurrence) }
     // Duration presets for Repeat End: null = Forever, 3 = 3 months, 6 = 6 months, 12 = 1 year
     var repeatMonthsLimit by remember {
         mutableStateOf<Int?>(

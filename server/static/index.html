@@ -6,24 +6,32 @@
 <title>CalendarS — Self-Hosted NAS</title>
 <style>
   :root {
-    --bg: #0e1116;
-    --surface: #161b22;
-    --surface-2: #1f2630;
-    --border: rgba(255,255,255,0.10);
+    --bg: #0c1015;
+    --surface: #141921;
+    --surface-2: #1d2430;
+    --weekday-bg: rgba(0, 0, 0, 0.36);
+    --border: rgba(255, 255, 255, 0.10);
+    --glass-track: linear-gradient(180deg, rgba(255,255,255,0.11), rgba(255,255,255,0.05));
+    --glass-pill: linear-gradient(180deg, rgba(255,255,255,0.24), rgba(255,255,255,0.12));
+    --glass-border: rgba(255,255,255,0.24);
     --text: #f0f6fc;
     --muted: #8b949e;
     --primary: #5cc8f0;
     --primary-fg: #002a3a;
     --danger: #f87171;
-    --radius: 18px;
+    --radius: 20px;
     --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
   [data-theme="light"] {
-    --bg: #f4f6f9;
+    --bg: #f3f6fa;
     --surface: #ffffff;
-    --surface-2: #eef2f6;
-    --border: rgba(15,23,42,0.10);
+    --surface-2: #edf1f7;
+    --weekday-bg: rgba(15, 23, 42, 0.07);
+    --border: rgba(15, 23, 42, 0.10);
+    --glass-track: linear-gradient(180deg, rgba(226,232,240,0.82), rgba(203,213,225,0.62));
+    --glass-pill: linear-gradient(180deg, rgba(255,255,255,0.97), rgba(255,255,255,0.80));
+    --glass-border: rgba(255,255,255,0.90);
     --text: #0f172a;
     --muted: #64748b;
     --primary: #005b7f;
@@ -39,267 +47,231 @@
     display: flex;
     flex-direction: column;
   }
-  .mono { font-family: var(--mono); letter-spacing: -0.02em; }
-  button {
-    font: inherit;
-    cursor: pointer;
-    border: none;
-    background: none;
-    color: inherit;
-  }
+  button { font: inherit; cursor: pointer; border: none; background: none; color: inherit; }
   input, select, textarea {
     font: inherit;
     color: var(--text);
     background: var(--surface-2);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 10px 12px;
+    padding: 9px 12px;
     width: 100%;
     outline: none;
   }
   input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+  .hidden { display: none !important; }
 
   /* Login screen */
-  .login-wrap {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-  }
+  .login-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; }
   .login-card {
-    width: 100%;
-    max-width: 400px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 22px;
-    padding: 28px;
-    box-shadow: 0 20px 50px rgba(0,0,0,0.28);
+    width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 22px; padding: 28px; box-shadow: 0 20px 50px rgba(0,0,0,0.28);
   }
-  .login-card h1 { margin: 0 0 6px; font-size: 24px; font-family: var(--mono); }
+  .login-card h1 { margin: 0 0 6px; font-size: 24px; font-family: var(--mono); letter-spacing: -0.02em; }
   .login-card p { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+
   .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 10px 16px;
-    border-radius: 999px;
-    font-weight: 600;
-    font-size: 14px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 9px 16px; border-radius: 999px; font-weight: 600; font-size: 13.5px;
     transition: opacity .15s, transform .1s;
   }
   .btn:active { transform: scale(0.98); }
   .btn-primary { background: var(--primary); color: var(--primary-fg); }
   .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
   .btn-danger { background: rgba(248,113,113,0.16); color: var(--danger); }
-  .err { color: var(--danger); font-size: 13px; margin-top: 10px; min-height: 18px; }
+  .err { color: var(--danger); font-size: 13px; margin-top: 8px; min-height: 18px; }
 
-  /* App shell */
+  /* Top Header */
   header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 18px 8px;
-    gap: 12px;
-    max-width: 1120px;
-    width: 100%;
-    margin: 0 auto;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px 8px; gap: 12px; max-width: 1180px; width: 100%; margin: 0 auto; flex-wrap: wrap;
   }
   .today-header {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    font-family: var(--mono);
-    font-size: 21px;
-    cursor: pointer;
+    display: flex; align-items: baseline; gap: 7px;
+    font-family: var(--mono); font-size: 22px; letter-spacing: -0.02em; cursor: pointer;
   }
   .today-day { color: var(--primary); font-weight: 600; }
-  .today-dot { color: var(--muted); }
+  .today-dot { color: var(--muted); opacity: 0.6; }
   .today-date { font-weight: 400; }
-  .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .icon-btn {
-    height: 36px;
-    padding: 0 13px;
-    border-radius: 999px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    font-size: 13px;
-    font-weight: 500;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+  .ver-badge {
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+    padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); margin-left: 6px;
   }
-  .icon-btn.active { background: var(--primary); color: var(--primary-fg); border-color: transparent; }
+  .header-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .icon-btn {
+    height: 35px; padding: 0 13px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border);
+    font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px;
+    transition: border-color .15s, background .15s;
+  }
+  .icon-btn:hover { border-color: var(--primary); }
+  .icon-btn.active { background: var(--primary); color: var(--primary-fg); border-color: transparent; font-weight: 600; }
+
+  /* Apple Liquid Glass View Switcher */
+  .glass-switcher-wrap {
+    max-width: 1180px; width: 100%; margin: 0 auto; padding: 4px 14px 8px;
+  }
+  .glass-switcher {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px;
+    border-radius: 999px; background: var(--glass-track); border: 1px solid var(--glass-border);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  }
+  .glass-tab {
+    padding: 8px 10px; border-radius: 999px; font-size: 13.5px; font-weight: 500;
+    color: var(--muted); text-align: center; transition: all .18s ease;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .glass-tab.active {
+    background: var(--glass-pill); color: var(--text); font-weight: 600;
+    border: 1px solid var(--glass-border); box-shadow: 0 2px 10px rgba(0,0,0,0.14);
+  }
+  .badge-count {
+    font-size: 11px; font-family: var(--mono); padding: 1px 6px; border-radius: 999px;
+    background: rgba(92,200,240,0.18); color: var(--primary); font-weight: 600;
+  }
 
   main {
-    flex: 1;
-    max-width: 1120px;
-    width: 100%;
-    margin: 0 auto;
-    padding: 6px 14px 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+    flex: 1; max-width: 1180px; width: 100%; margin: 0 auto;
+    padding: 2px 14px 14px; display: flex; flex-direction: column; gap: 10px;
   }
-  .month-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 6px;
+  .period-bar {
+    display: flex; align-items: center; justify-content: space-between; padding: 0 6px; gap: 8px;
   }
-  .month-title { font-family: var(--mono); font-size: 22px; font-weight: 400; margin: 0; }
+  .month-title { font-family: var(--mono); font-size: 22px; font-weight: 400; letter-spacing: -0.02em; margin: 0; }
   .nav-pills { display: flex; gap: 6px; align-items: center; }
 
   .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-    flex: 1;
-    display: flex;
-    flex-direction: column;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); overflow: hidden; flex: 1; display: flex; flex-direction: column;
   }
   .weekdays {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    background: rgba(0,0,0,0.28);
-    border-bottom: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(7, 1fr);
+    background: var(--weekday-bg); border-bottom: 1px solid var(--border);
   }
-  [data-theme="light"] .weekdays { background: rgba(15,23,42,0.06); }
   .weekdays div {
-    text-align: center;
-    padding: 9px 4px;
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--muted);
+    text-align: center; padding: 9px 4px; font-size: 11.5px; font-weight: 600;
+    letter-spacing: 0.04em; color: var(--muted);
   }
   .weekdays div.wknd { color: var(--primary); }
 
   .grid {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    grid-auto-rows: minmax(104px, 1fr);
-    gap: 4px;
-    padding: 6px;
-    flex: 1;
+    display: grid; grid-template-columns: repeat(7, 1fr);
+    grid-auto-rows: minmax(104px, 1fr); gap: 4px; padding: 6px; flex: 1;
   }
   .cell {
-    border-radius: 11px;
-    padding: 6px 4px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    cursor: pointer;
-    border: 1px solid transparent;
-    transition: border-color .12s, background .12s;
-    min-width: 0;
+    border-radius: 11px; padding: 6px 4px; display: flex; flex-direction: column;
+    align-items: center; gap: 4px; cursor: pointer; border: 1px solid transparent;
+    transition: border-color .12s, background .12s; min-width: 0;
   }
   .cell:hover { border-color: var(--primary); }
   .cell.outside { opacity: 0.36; }
   .date-num {
-    width: 26px;
-    height: 26px;
-    border-radius: 999px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 14px;
-    font-weight: 500;
+    width: 26px; height: 26px; border-radius: 999px;
+    display: flex; align-items: center; justify-content: center; font-size: 14.5px; font-weight: 500;
   }
   .cell.today .date-num { background: var(--primary); color: var(--primary-fg); font-weight: 700; }
+  .pill-row { display: flex; align-items: center; justify-content: center; gap: 3px; flex-wrap: wrap; max-width: 100%; }
   .shift-pill {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 7px;
-    border-radius: 999px;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .spill { font-size: 9px; color: var(--muted); }
+  .tag-pill {
+    font-size: 9px; font-weight: 800; padding: 1.5px 5px; border-radius: 999px;
+  }
+  .spill { font-size: 9.5px; color: var(--muted); }
   .event-pill {
-    width: 100%;
-    font-size: 10px;
-    font-weight: 600;
-    text-align: center;
-    padding: 2px 5px;
-    border-radius: 6px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    width: 100%; font-size: 10px; font-weight: 600; text-align: center;
+    padding: 2px 5px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
 
-  /* Paint bar */
+  /* Week & Day Timeline */
+  .timeline-head {
+    display: grid; grid-template-columns: 52px repeat(7, 1fr); gap: 3px;
+    padding: 8px 8px 8px 6px; background: var(--weekday-bg); border-bottom: 1px solid var(--border);
+  }
+  .wk-head-cell {
+    border-radius: 10px; padding: 6px 4px; text-align: center; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface);
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+  }
+  .wk-head-cell.today { border-color: var(--primary); }
+  .timeline-scroll { flex: 1; overflow-y: auto; max-height: 68vh; }
+  .timeline-body { display: grid; grid-template-columns: 52px repeat(7, 1fr); position: relative; height: 1248px; }
+  .timeline-body.day-only { grid-template-columns: 58px 1fr; }
+  .time-gutter { position: relative; border-right: 1px solid var(--border); }
+  .time-label {
+    position: absolute; right: 6px; font-size: 10px; font-family: var(--mono); color: var(--muted);
+    transform: translateY(-2px);
+  }
+  .day-col { position: relative; border-right: 1px solid var(--border); cursor: pointer; }
+  .hour-line { position: absolute; left: 0; right: 0; height: 1px; background: var(--border); opacity: 0.45; }
+  .shift-band {
+    position: absolute; left: 2px; right: 2px; border-radius: 7px; padding: 3px 5px;
+    font-size: 10px; font-weight: 600; border: 1px solid transparent; overflow: hidden; pointer-events: none;
+  }
+  .ev-block {
+    position: absolute; left: 4px; right: 4px; border-radius: 7px; padding: 3px 6px;
+    font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    cursor: pointer; z-index: 2; box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+  }
+
+  /* Recurring Events Tab View */
+  .recurring-pane { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+  .rec-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 16px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .rec-badge {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600;
+    padding: 3px 9px; border-radius: 999px; background: rgba(92,200,240,0.16); color: var(--primary);
+  }
+
+  /* Paint bar & Bottom nav */
   .paint-bar {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 10px 12px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    padding: 10px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   }
   .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-radius: 999px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    font-size: 12.5px;
-    font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--border); font-size: 12.5px; font-weight: 600;
   }
-  .chip.selected { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(92,200,240,0.25); }
+  .chip.selected { border-color: var(--primary); background: rgba(92,200,240,0.16); color: var(--text); }
   .dot { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
+
+  footer.bottom-nav {
+    border-top: 1px solid var(--border); background: var(--surface);
+    padding: 8px 18px; display: flex; align-items: center; justify-content: space-between;
+    max-width: 1180px; width: 100%; margin: 0 auto; border-radius: 16px 16px 0 0;
+  }
+  .bottom-period { font-family: var(--mono); font-size: 16px; font-weight: 400; letter-spacing: -0.02em; }
 
   /* Modal */
   .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0,0,0,0.58);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-    z-index: 50;
+    position: fixed; inset: 0; background: rgba(0,0,0,0.60);
+    display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50;
   }
   .modal {
-    width: 100%;
-    max-width: 500px;
-    max-height: 90vh;
-    overflow-y: auto;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 20px;
-    padding: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+    width: 100%; max-width: 520px; max-height: 90vh; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 14px;
   }
-  .modal h2 { margin: 0; font-size: 18px; font-family: var(--mono); }
+  .modal h2 { margin: 0; font-size: 18px; font-family: var(--mono); font-weight: 500; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .col { display: flex; flex-direction: column; gap: 6px; }
   .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
   .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
-  .swatch {
-    width: 28px; height: 28px; border-radius: 999px; border: 2px solid transparent;
-  }
+  .swatch { width: 28px; height: 28px; border-radius: 999px; border: 2px solid transparent; }
   .swatch.active { border-color: var(--text); transform: scale(1.1); }
   .list-item {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 10px 12px; background: var(--surface-2); border-radius: 12px;
   }
-  .hidden { display: none !important; }
+  .pill-group { display: flex; gap: 6px; flex-wrap: wrap; }
   @media (max-width: 640px) {
     .today-header { font-size: 17px; }
-    .grid { grid-auto-rows: minmax(78px, 1fr); gap: 2px; }
+    .grid { grid-auto-rows: minmax(76px, 1fr); gap: 2px; }
     .date-num { width: 22px; height: 22px; font-size: 12.5px; }
+    .glass-tab { font-size: 12px; padding: 7px 4px; }
   }
 </style>
 </head>
@@ -308,7 +280,7 @@
 <div id="loginView" class="login-wrap hidden">
   <div class="login-card">
     <h1>CalendarS NAS</h1>
-    <p>Sign in with your self-hosted passphrase to view and sync shifts &amp; events directly on your NAS.</p>
+    <p>Sign in with your self-hosted passphrase to view and sync shifts, recurring events, and notes directly on your NAS.</p>
     <form id="loginForm" class="col" style="gap:12px">
       <div class="field">
         <label>Server Passphrase</label>
@@ -322,39 +294,52 @@
 
 <div id="appView" class="hidden" style="display:flex;flex-direction:column;min-height:100vh">
   <header>
-    <div class="today-header" id="jumpToday" title="Jump to Today">
-      <span class="today-day" id="todayDay"></span>
-      <span class="today-dot">·</span>
-      <span class="today-date" id="todayDate"></span>
+    <div style="display:flex;align-items:center;gap:4px">
+      <div class="today-header" id="jumpToday" title="Jump to Today">
+        <span class="today-day" id="todayDay"></span>
+        <span class="today-dot">·</span>
+        <span class="today-date" id="todayDate"></span>
+      </div>
+      <span class="ver-badge">v2.2</span>
     </div>
     <div class="header-actions">
+      <button class="icon-btn" id="newEventTopBtn">+ Event</button>
       <button class="icon-btn" id="paintToggleBtn">Paint</button>
-      <button class="icon-btn" id="presetsBtn">Shifts</button>
+      <button class="icon-btn" id="presetsBtn">Shifts &amp; Tags</button>
       <button class="icon-btn" id="syncBtn">Sync</button>
       <button class="icon-btn" id="themeBtn">Theme</button>
       <button class="icon-btn" id="nasInfoBtn">NAS</button>
     </div>
   </header>
 
+  <div class="glass-switcher-wrap">
+    <div class="glass-switcher" id="viewSwitcher">
+      <button class="glass-tab active" data-mode="month">Month</button>
+      <button class="glass-tab" data-mode="week">Week</button>
+      <button class="glass-tab" data-mode="day">Day</button>
+      <button class="glass-tab" data-mode="recurring">↻ Recurring <span class="badge-count" id="recCountBadge">0</span></button>
+    </div>
+  </div>
+
   <main>
-    <div class="month-bar">
+    <div class="period-bar" id="periodBar">
       <h2 class="month-title" id="monthTitle"></h2>
       <div class="nav-pills">
-        <button class="icon-btn" id="prevMonthBtn">← Prev</button>
-        <button class="icon-btn" id="nextMonthBtn">Next →</button>
+        <button class="icon-btn" id="prevBtn">← Prev</button>
+        <button class="icon-btn" id="nextBtn">Next →</button>
       </div>
     </div>
 
     <div id="paintBar" class="paint-bar hidden"></div>
 
-    <div class="card">
-      <div class="weekdays">
-        <div>MON</div><div>TUE</div><div>WED</div><div>THU</div><div>FRI</div>
-        <div class="wknd">SAT</div><div class="wknd">SUN</div>
-      </div>
-      <div class="grid" id="monthGrid"></div>
-    </div>
+    <div class="card" id="mainCard"></div>
   </main>
+
+  <footer class="bottom-nav" id="bottomNav">
+    <button class="icon-btn" id="bottomPrevBtn">‹</button>
+    <span class="bottom-period" id="bottomPeriodTitle"></span>
+    <button class="icon-btn" id="bottomNextBtn">›</button>
+  </footer>
 </div>
 
 <div id="modalRoot" class="backdrop hidden"></div>
@@ -365,17 +350,20 @@ const PALETTE = [
   0xFFEC4899, 0xFF06B6D4, 0xFFEF4444, 0xFF6366F1
 ];
 
+const nowInit = new Date();
 const state = {
   token: localStorage.getItem('calendars_token') || '',
   theme: localStorage.getItem('calendars_theme') || 'dark',
-  viewYear: new Date().getFullYear(),
-  viewMonth: new Date().getMonth(), // 0..11
+  viewMode: 'month', // 'month' | 'week' | 'day' | 'recurring'
+  viewYear: nowInit.getFullYear(),
+  viewMonth: nowInit.getMonth(),
+  selectedEpochDay: Math.floor(Date.UTC(nowInit.getFullYear(), nowInit.getMonth(), nowInit.getDate()) / 86400000),
   paintMode: false,
-  activeBrush: null, // preset syncId or '__CLEAR__'
+  activeBrush: null, // { type: 'preset', id } | { type: 'tag', id } | { type: 'clear' }
   presets: new Map(),
   tags: new Map(),
-  assignments: new Map(), // dateEpochDay -> obj
-  events: new Map(),      // syncId -> obj
+  assignments: new Map(),
+  events: new Map(),
   lastSyncAt: 0,
   serverName: 'CalendarS NAS'
 };
@@ -386,45 +374,48 @@ function applyTheme() {
 }
 applyTheme();
 
-function argbToHex(argb) {
-  const n = (Number(argb) >>> 0) & 0xFFFFFF;
-  return '#' + n.toString(16).padStart(6, '0');
-}
+function argbToHex(argb) { return '#' + ((Number(argb) >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0'); }
 function argbToRgba(argb, alpha) {
   const n = Number(argb) >>> 0;
-  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-  return `rgba(${r},${g},${b},${alpha})`;
+  return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${alpha})`;
 }
 function readableText(argb) {
   const n = Number(argb) >>> 0;
-  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-  const lum = (0.299*r + 0.587*g + 0.114*b) / 255;
+  const lum = (0.299*((n>>16)&255) + 0.587*((n>>8)&255) + 0.114*(n&255)) / 255;
   return lum > 0.6 ? '#0f172a' : '#ffffff';
 }
-function dateToEpochDay(y, m0, d) {
-  return Math.floor(Date.UTC(y, m0, d) / 86400000);
-}
+function dateToEpochDay(y, m0, d) { return Math.floor(Date.UTC(y, m0, d) / 86400000); }
 function epochDayToDate(ed) {
   const dt = new Date(ed * 86400000);
   return { y: dt.getUTCFullYear(), m0: dt.getUTCMonth(), d: dt.getUTCDate() };
 }
+function epochDayToIso(ed) {
+  const { y, m0, d } = epochDayToDate(ed);
+  return `${y}-${String(m0+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+}
 function fmtMin(m) {
-  const h = Math.floor(((m % 1440) + 1440) % 1440 / 60);
-  const mm = ((m % 1440) + 1440) % 60;
-  return String(h).padStart(2,'0') + ':' + String(mm).padStart(2,'0');
+  const c = ((m % 1440) + 1440) % 1440;
+  return String(Math.floor(c/60)).padStart(2,'0') + ':' + String(c%60).padStart(2,'0');
 }
 function uuid() {
   if (crypto && crypto.randomUUID) return crypto.randomUUID();
   return 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2);
 }
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+function recurrenceLabel(rule) {
+  return { DAILY: 'Daily', WEEKLY: 'Weekly', MONTHLY: 'Monthly', YEARLY: 'Yearly' }[rule] || '';
+}
+function todayEpochDay() {
+  const n = new Date();
+  return dateToEpochDay(n.getFullYear(), n.getMonth(), n.getDate());
+}
 
 async function apiSync(changes = {}) {
   const res = await fetch('/api/sync', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + state.token
-    },
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.token },
     body: JSON.stringify({
       deviceId: 'web-ui',
       lastSyncAt: state.lastSyncAt,
@@ -454,10 +445,18 @@ async function apiSync(changes = {}) {
 function activePresets() {
   return [...state.presets.values()].filter(p => !p.deleted).sort((a,b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name));
 }
+function activeTags() {
+  return [...state.tags.values()].filter(t => !t.deleted).sort((a,b) => a.name.localeCompare(b.name));
+}
+function activeRecurringEvents() {
+  return [...state.events.values()].filter(e => !e.deleted && e.recurrenceRule).sort((a,b) => a.title.localeCompare(b.title));
+}
 
-function recurrenceLabel(rule) {
-  if (!rule) return '';
-  return { DAILY: 'Daily', WEEKLY: 'Weekly', MONTHLY: 'Monthly', YEARLY: 'Yearly' }[rule] || '';
+function eventStartEpochDay(e) {
+  const sd = new Date(e.startMillis);
+  return e.isAllDay
+    ? dateToEpochDay(sd.getUTCFullYear(), sd.getUTCMonth(), sd.getUTCDate())
+    : dateToEpochDay(sd.getFullYear(), sd.getMonth(), sd.getDate());
 }
 
 function eventMatchesEpochDay(e, ed) {
@@ -467,31 +466,20 @@ function eventMatchesEpochDay(e, ed) {
   const utcStart = Date.UTC(y, m0, d);
   const utcEnd = Date.UTC(y, m0, d + 1);
   if (!e.recurrenceRule) {
-    if (e.isAllDay) return e.startMillis < utcEnd && e.endMillis > utcStart;
-    return e.startMillis < localEnd && e.endMillis > localStart;
+    return e.isAllDay ? (e.startMillis < utcEnd && e.endMillis > utcStart) : (e.startMillis < localEnd && e.endMillis > localStart);
   }
-  const sDate = e.isAllDay ? new Date(e.startMillis) : new Date(e.startMillis);
-  const sy = e.isAllDay ? sDate.getUTCFullYear() : sDate.getFullYear();
-  const sm0 = e.isAllDay ? sDate.getUTCMonth() : sDate.getMonth();
-  const sd = e.isAllDay ? sDate.getUTCDate() : sDate.getDate();
-  const startEd = dateToEpochDay(sy, sm0, sd);
+  const startEd = eventStartEpochDay(e);
   if (ed < startEd) return false;
   if (e.recurrenceUntilMillis) {
     const uDate = new Date(e.recurrenceUntilMillis);
     const uEd = dateToEpochDay(uDate.getUTCFullYear(), uDate.getUTCMonth(), uDate.getUTCDate());
     if (ed > uEd) return false;
   }
+  const sParts = epochDayToDate(startEd);
   if (e.recurrenceRule === 'DAILY') return true;
   if (e.recurrenceRule === 'WEEKLY') return (ed - startEd) % 7 === 0;
-  if (e.recurrenceRule === 'MONTHLY') {
-    const daysInTarget = new Date(y, m0 + 1, 0).getDate();
-    return d === Math.min(sd, daysInTarget);
-  }
-  if (e.recurrenceRule === 'YEARLY') {
-    if (m0 !== sm0) return false;
-    const daysInTarget = new Date(y, m0 + 1, 0).getDate();
-    return d === Math.min(sd, daysInTarget);
-  }
+  if (e.recurrenceRule === 'MONTHLY') return d === Math.min(sParts.d, new Date(y, m0 + 1, 0).getDate());
+  if (e.recurrenceRule === 'YEARLY') return m0 === sParts.m0 && d === Math.min(sParts.d, new Date(y, m0 + 1, 0).getDate());
   return false;
 }
 
@@ -504,111 +492,326 @@ function eventsForEpochDay(ed) {
 function resolveShift(ed) {
   const a = state.assignments.get(ed);
   if (!a || a.deleted) return null;
+  let shift = null;
   if (a.presetSyncId && state.presets.has(a.presetSyncId)) {
     const p = state.presets.get(a.presetSyncId);
-    if (!p.deleted) return { title: p.name, code: p.shortCode, color: p.colorArgb, startMinute: p.startMinute, endMinute: p.endMinute, isAllDay: p.isAllDay, isOvernight: p.isOvernight };
+    if (!p.deleted) shift = { title: p.name, code: p.shortCode, color: p.colorArgb, startMinute: p.startMinute, endMinute: p.endMinute, isAllDay: p.isAllDay, isOvernight: p.isOvernight };
+  } else if (a.customName) {
+    shift = { title: a.customName, code: a.customShortCode || a.customName.slice(0,3).toUpperCase(), color: a.customColorArgb || 0xFF3B82F6, startMinute: a.customStartMinute ?? 540, endMinute: a.customEndMinute ?? 1020, isAllDay: a.customIsAllDay, isOvernight: a.customIsOvernight };
   }
-  if (a.customName) {
-    return { title: a.customName, code: a.customShortCode || a.customName.slice(0,3).toUpperCase(), color: a.customColorArgb || 0xFF3B82F6, startMinute: a.customStartMinute ?? 540, endMinute: a.customEndMinute ?? 1020, isAllDay: a.customIsAllDay, isOvernight: a.customIsOvernight };
-  }
-  return null;
+  return {
+    shift,
+    tagCode: a.secondaryTagCode || null,
+    tagName: a.secondaryTagName || null,
+    tagColor: a.secondaryTagColorArgb || null,
+    notes: a.notes || ''
+  };
+}
+
+function weekEpochDays(anchorEd) {
+  const { y, m0, d } = epochDayToDate(anchorEd);
+  const dowMon = (new Date(Date.UTC(y, m0, d)).getUTCDay() + 6) % 7;
+  const start = anchorEd - dowMon;
+  return Array.from({ length: 7 }, (_, i) => start + i);
 }
 
 function renderAll() {
   const now = new Date();
   document.getElementById('todayDay').textContent = now.toLocaleDateString(undefined, { weekday: 'long' });
   document.getElementById('todayDate').textContent = now.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  document.getElementById('recCountBadge').textContent = String(activeRecurringEvents().length);
+
+  document.querySelectorAll('#viewSwitcher .glass-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.mode === state.viewMode);
+  });
+
+  const paintBtn = document.getElementById('paintToggleBtn');
+  paintBtn.classList.toggle('active', state.paintMode && state.viewMode === 'month');
+  paintBtn.classList.toggle('hidden', state.viewMode !== 'month');
+  document.getElementById('periodBar').classList.toggle('hidden', state.viewMode === 'recurring');
+  document.getElementById('bottomNav').classList.toggle('hidden', state.viewMode === 'recurring');
+
+  renderPaintBar();
+
+  if (state.viewMode === 'month') renderMonthView();
+  else if (state.viewMode === 'week') renderWeekView();
+  else if (state.viewMode === 'day') renderDayView();
+  else renderRecurringView();
+}
+
+function renderPaintBar() {
+  const pb = document.getElementById('paintBar');
+  const show = state.paintMode && state.viewMode === 'month';
+  pb.classList.toggle('hidden', !show);
+  if (!show) return;
+  const presets = activePresets();
+  const tags = activeTags();
+  if (!state.activeBrush && presets.length) state.activeBrush = { type: 'preset', id: presets[0].syncId };
+  pb.innerHTML = '';
+  presets.forEach(p => {
+    const b = document.createElement('button');
+    b.className = 'chip' + (state.activeBrush?.type === 'preset' && state.activeBrush.id === p.syncId ? ' selected' : '');
+    b.innerHTML = `<span class="dot" style="background:${argbToHex(p.colorArgb)}"></span>${esc(p.shortCode)} · ${esc(p.name)}`;
+    b.onclick = () => { state.activeBrush = { type: 'preset', id: p.syncId }; renderAll(); };
+    pb.appendChild(b);
+  });
+  tags.forEach(t => {
+    const b = document.createElement('button');
+    b.className = 'chip' + (state.activeBrush?.type === 'tag' && state.activeBrush.id === t.syncId ? ' selected' : '');
+    b.innerHTML = `<span class="dot" style="background:${argbToHex(t.colorArgb)}"></span>Tag: ${esc(t.shortCode)}`;
+    b.onclick = () => { state.activeBrush = { type: 'tag', id: t.syncId }; renderAll(); };
+    pb.appendChild(b);
+  });
+  const clr = document.createElement('button');
+  clr.className = 'chip' + (state.activeBrush?.type === 'clear' ? ' selected' : '');
+  clr.textContent = 'Clear Day';
+  clr.onclick = () => { state.activeBrush = { type: 'clear' }; renderAll(); };
+  pb.appendChild(clr);
+}
+
+function renderMonthView() {
+  const now = new Date();
   const mDate = new Date(state.viewYear, state.viewMonth, 1);
   document.getElementById('monthTitle').textContent = state.viewYear === now.getFullYear()
     ? mDate.toLocaleDateString(undefined, { month: 'long' })
     : mDate.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  document.getElementById('bottomPeriodTitle').textContent = mDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 
-  // Paint bar
-  const paintBtn = document.getElementById('paintToggleBtn');
-  paintBtn.classList.toggle('active', state.paintMode);
-  const pb = document.getElementById('paintBar');
-  pb.classList.toggle('hidden', !state.paintMode);
-  if (state.paintMode) {
-    const presets = activePresets();
-    if (!state.activeBrush && presets.length) state.activeBrush = presets[0].syncId;
-    pb.innerHTML = '';
-    presets.forEach(p => {
-      const b = document.createElement('button');
-      b.className = 'chip' + (state.activeBrush === p.syncId ? ' selected' : '');
-      b.innerHTML = `<span class="dot" style="background:${argbToHex(p.colorArgb)}"></span>${p.shortCode} · ${esc(p.name)}`;
-      b.onclick = () => { state.activeBrush = p.syncId; renderAll(); };
-      pb.appendChild(b);
-    });
-    const clr = document.createElement('button');
-    clr.className = 'chip' + (state.activeBrush === '__CLEAR__' ? ' selected' : '');
-    clr.textContent = 'Clear Shift';
-    clr.onclick = () => { state.activeBrush = '__CLEAR__'; renderAll(); };
-    pb.appendChild(clr);
-  }
-
-  // Month grid (Monday start)
+  const card = document.getElementById('mainCard');
+  card.innerHTML = `
+    <div class="weekdays">
+      <div>MON</div><div>TUE</div><div>WED</div><div>THU</div><div>FRI</div>
+      <div class="wknd">SAT</div><div class="wknd">SUN</div>
+    </div>
+    <div class="grid" id="monthGrid"></div>
+  `;
   const grid = document.getElementById('monthGrid');
-  grid.innerHTML = '';
-  const firstDow = (new Date(state.viewYear, state.viewMonth, 1).getDay() + 6) % 7; // Mon=0..Sun=6
+  const firstDow = (new Date(state.viewYear, state.viewMonth, 1).getDay() + 6) % 7;
   const daysInMonth = new Date(state.viewYear, state.viewMonth + 1, 0).getDate();
   const totalCells = firstDow + daysInMonth > 35 ? 42 : 35;
   const firstEpoch = dateToEpochDay(state.viewYear, state.viewMonth, 1) - firstDow;
-  const todayEpoch = dateToEpochDay(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayEd = todayEpochDay();
 
   for (let i = 0; i < totalCells; i++) {
     const ed = firstEpoch + i;
     const { y, m0, d } = epochDayToDate(ed);
     const inMonth = (y === state.viewYear && m0 === state.viewMonth);
-    const shift = resolveShift(ed);
-    const prevShift = resolveShift(ed - 1);
+    const resolved = resolveShift(ed);
+    const shift = resolved?.shift || null;
+    const prevShift = resolveShift(ed - 1)?.shift || null;
     const spill = prevShift && !prevShift.isAllDay && prevShift.isOvernight ? prevShift : null;
     const evs = eventsForEpochDay(ed);
 
     const cell = document.createElement('div');
-    cell.className = 'cell' + (inMonth ? '' : ' outside') + (ed === todayEpoch ? ' today' : '');
+    cell.className = 'cell' + (inMonth ? '' : ' outside') + (ed === todayEd ? ' today' : '');
     if (shift) {
       cell.style.background = argbToRgba(shift.color, state.theme === 'dark' ? 0.20 : 0.16);
-      cell.style.borderColor = argbToRgba(shift.color, 0.40);
+      cell.style.borderColor = argbToRgba(shift.color, 0.42);
     }
 
     let html = `<div class="date-num">${d}</div>`;
-    if (shift) {
-      html += `<div class="shift-pill" style="background:${argbToHex(shift.color)};color:${readableText(shift.color)}">${shift.isOvernight ? '☾ ' : ''}${esc(shift.code)}</div>`;
+    if (shift || resolved?.tagCode) {
+      html += `<div class="pill-row">`;
+      if (shift) {
+        html += `<div class="shift-pill" style="background:${argbToHex(shift.color)};color:${readableText(shift.color)}">${shift.isOvernight ? '☾ ' : ''}${esc(shift.code)}</div>`;
+      }
+      if (resolved?.tagCode) {
+        const tc = resolved.tagColor || 0xFFEC4899;
+        html += `<div class="tag-pill" style="background:${argbToHex(tc)};color:${readableText(tc)}">${esc(resolved.tagCode)}</div>`;
+      }
+      html += `</div>`;
     }
-    if (spill) {
-      html += `<div class="spill">→${fmtMin(spill.endMinute)}</div>`;
-    }
-    evs.slice(0, 3).forEach(ev => {
+    if (spill) html += `<div class="spill">→${fmtMin(spill.endMinute)}</div>`;
+    evs.slice(0, 4).forEach(ev => {
       const prefix = ev.recurrenceRule ? '↻ ' : '';
       html += `<div class="event-pill" style="background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)}">${prefix}${esc(ev.title)}</div>`;
     });
-    if (evs.length > 3) {
-      html += `<div class="spill">+${evs.length - 3}</div>`;
-    }
+    if (evs.length > 4) html += `<div class="spill">+${evs.length - 4}</div>`;
     cell.innerHTML = html;
     cell.onclick = () => onCellClick(ed);
     grid.appendChild(cell);
   }
 }
 
+function renderWeekView() {
+  const days = weekEpochDays(state.selectedEpochDay);
+  const f = epochDayToDate(days[0]), l = epochDayToDate(days[6]);
+  const fStr = new Date(f.y, f.m0, f.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const lStr = new Date(l.y, l.m0, l.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  document.getElementById('monthTitle').textContent = `${fStr} – ${lStr}`;
+  document.getElementById('bottomPeriodTitle').textContent = `${fStr} – ${lStr}`;
+
+  const todayEd = todayEpochDay();
+  const card = document.getElementById('mainCard');
+  card.innerHTML = `
+    <div class="timeline-head">
+      <div></div>
+      ${days.map(ed => {
+        const p = epochDayToDate(ed);
+        const dt = new Date(p.y, p.m0, p.d);
+        const wd = dt.toLocaleDateString(undefined, { weekday: 'short' });
+        const shift = resolveShift(ed)?.shift;
+        return `<div class="wk-head-cell ${ed === todayEd ? 'today' : ''}" onclick="openDayModal(${ed})">
+          <span style="font-size:10px;color:var(--muted)">${wd}</span>
+          <span style="font-size:13px;font-weight:700">${p.d}</span>
+          ${shift ? `<span class="shift-pill" style="background:${argbToHex(shift.color)};color:${readableText(shift.color)};font-size:9px">${esc(shift.code)}</span>` : ''}
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="timeline-scroll" id="tlScroll">
+      <div class="timeline-body" id="tlBody"></div>
+    </div>
+  `;
+  buildTimelineColumns(document.getElementById('tlBody'), days, false);
+  document.getElementById('tlScroll').scrollTop = 6 * 52;
+}
+
+function renderDayView() {
+  const ed = state.selectedEpochDay;
+  const p = epochDayToDate(ed);
+  const dt = new Date(p.y, p.m0, p.d);
+  const title = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+  document.getElementById('monthTitle').textContent = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  document.getElementById('bottomPeriodTitle').textContent = title;
+
+  const resolved = resolveShift(ed);
+  const shift = resolved?.shift;
+  const allDayEvs = eventsForEpochDay(ed).filter(e => e.isAllDay);
+  const card = document.getElementById('mainCard');
+  card.innerHTML = `
+    <div style="padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;background:${shift ? argbToRgba(shift.color, 0.16) : 'var(--weekday-bg)'}">
+      <div style="cursor:pointer" onclick="openDayModal(${ed})">
+        <div style="font-weight:700;font-size:15px">${esc(title)}</div>
+        <div style="font-size:12.5px;color:var(--muted)">${shift ? `${esc(shift.title)} · ${shift.isAllDay ? 'All day' : fmtMin(shift.startMinute) + ' – ' + fmtMin(shift.endMinute)}` : 'No shift assigned · Click to assign'}</div>
+      </div>
+      <button class="btn btn-primary" onclick="openEventModal(${ed})">+ Event</button>
+    </div>
+    ${allDayEvs.length ? `<div style="padding:8px 14px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--border)">
+      ${allDayEvs.map(ev => `<button class="chip" style="background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)};border:none" onclick="openEventModal(${ed}, '${ev.syncId}')">${ev.recurrenceRule ? '↻ ' : ''}${esc(ev.title)}</button>`).join('')}
+    </div>` : ''}
+    <div class="timeline-scroll" id="tlScroll">
+      <div class="timeline-body day-only" id="tlBody"></div>
+    </div>
+  `;
+  buildTimelineColumns(document.getElementById('tlBody'), [ed], true);
+  document.getElementById('tlScroll').scrollTop = 7 * 52;
+}
+
+function buildTimelineColumns(container, days, isSingleDay) {
+  const hourH = 52;
+  let html = `<div class="time-gutter">`;
+  for (let h = 0; h < 24; h++) {
+    html += `<div class="time-label" style="top:${h * hourH}px">${String(h).padStart(2,'0')}:00</div>`;
+  }
+  html += `</div>`;
+  for (const ed of days) {
+    const shift = resolveShift(ed)?.shift;
+    const prevShift = resolveShift(ed - 1)?.shift;
+    const evs = eventsForEpochDay(ed).filter(e => !e.isAllDay);
+    html += `<div class="day-col" onclick="openDayModal(${ed})">`;
+    for (let h = 0; h < 24; h++) html += `<div class="hour-line" style="top:${h * hourH}px"></div>`;
+    if (prevShift && !prevShift.isAllDay && prevShift.isOvernight && prevShift.endMinute > 0) {
+      const hPx = (prevShift.endMinute / 60) * hourH;
+      html += `<div class="shift-band" style="top:0;height:${hPx}px;background:${argbToRgba(prevShift.color,0.22)};border-color:${argbToRgba(prevShift.color,0.5)}">←${esc(prevShift.code)}</div>`;
+    }
+    if (shift && !shift.isAllDay) {
+      const endMin = (shift.isOvernight || shift.endMinute <= shift.startMinute) ? 1440 : shift.endMinute;
+      const topPx = (shift.startMinute / 60) * hourH;
+      const hPx = Math.max(20, ((endMin - shift.startMinute) / 60) * hourH);
+      html += `<div class="shift-band" style="top:${topPx}px;height:${hPx}px;background:${argbToRgba(shift.color,0.22)};border-color:${argbToRgba(shift.color,0.5)}">${esc(isSingleDay ? shift.title : shift.code)}</div>`;
+    }
+    for (const ev of evs) {
+      const sd = new Date(ev.startMillis), edObj = new Date(ev.endMillis);
+      const startMin = sd.getHours() * 60 + sd.getMinutes();
+      const durMin = Math.max(25, Math.round((edObj - sd) / 60000));
+      const topPx = (startMin / 60) * hourH;
+      const hPx = Math.max(22, (durMin / 60) * hourH);
+      const prefix = ev.recurrenceRule ? '↻ ' : '';
+      html += `<div class="ev-block" style="top:${topPx}px;height:${hPx}px;background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)}" onclick="event.stopPropagation();openEventModal(${ed}, '${ev.syncId}')">${prefix}${esc(ev.title)}</div>`;
+    }
+    html += `</div>`;
+  }
+  container.innerHTML = html;
+}
+
+function renderRecurringView() {
+  const recEvents = activeRecurringEvents();
+  const card = document.getElementById('mainCard');
+  card.innerHTML = `
+    <div class="recurring-pane">
+      <div class="row" style="flex-wrap:wrap">
+        <div>
+          <h2 style="margin:0;font-family:var(--mono);font-size:20px;font-weight:500">↻ Recurring Events</h2>
+          <div style="font-size:13px;color:var(--muted);margin-top:3px">Daily, Weekly, Monthly, and Yearly events automatically fill all matching dates on your NAS and phones.</div>
+        </div>
+        <button class="btn btn-primary" onclick="openEventModal(${todayEpochDay()}, null, 'WEEKLY')">+ Add Recurring Event</button>
+      </div>
+      ${recEvents.length === 0 ? `
+        <div style="padding:32px 16px;text-align:center;color:var(--muted);background:var(--surface-2);border-radius:16px;border:1px dashed var(--border)">
+          <div style="font-size:15px;font-weight:600;color:var(--text);margin-bottom:6px">No recurring events yet</div>
+          <div style="font-size:13px;margin-bottom:14px">Add repeating reminders like Payday (Monthly), Gym (Weekly), Medication (Daily), or Birthdays (Yearly).</div>
+          <button class="btn btn-primary" onclick="openEventModal(${todayEpochDay()}, null, 'WEEKLY')">+ Create First Recurring Event</button>
+        </div>
+      ` : recEvents.map(ev => {
+        const startEd = eventStartEpochDay(ev);
+        const sp = epochDayToDate(startEd);
+        const startStr = new Date(sp.y, sp.m0, sp.d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+        const untilStr = ev.recurrenceUntilMillis
+          ? ' · Until ' + new Date(ev.recurrenceUntilMillis).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+          : ' · Forever';
+        const timeStr = ev.isAllDay
+          ? 'All day'
+          : new Date(ev.startMillis).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) + ' – ' + new Date(ev.endMillis).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+        return `
+          <div class="rec-card">
+            <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">
+              <span class="dot" style="width:14px;height:14px;background:${argbToHex(ev.colorArgb)};flex-shrink:0"></span>
+              <div style="min-width:0">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span style="font-weight:600;font-size:15px">${esc(ev.title)}</span>
+                  <span class="rec-badge">↻ ${recurrenceLabel(ev.recurrenceRule)}</span>
+                </div>
+                <div style="font-size:12.5px;color:var(--muted);margin-top:3px">Starts ${startStr} · ${timeStr}${untilStr}${ev.location ? ' · ' + esc(ev.location) : ''}</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-ghost" style="padding:7px 12px;font-size:12.5px" onclick="openEventModal(${startEd}, '${ev.syncId}')">Edit</button>
+              <button class="btn btn-danger" style="padding:7px 12px;font-size:12.5px" onclick="deleteEventFromList('${ev.syncId}')">Delete</button>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
 async function onCellClick(ed) {
+  state.selectedEpochDay = ed;
   if (state.paintMode) {
     if (!state.activeBrush) { openPresetsModal(); return; }
     const existing = state.assignments.get(ed);
     const now = Date.now();
-    const updated = state.activeBrush === '__CLEAR__'
-      ? { dateEpochDay: ed, presetSyncId: null, customName: null, notes: '', updatedAt: now, deleted: true }
-      : {
-          ...(existing && !existing.deleted ? existing : {}),
-          dateEpochDay: ed,
-          presetSyncId: state.activeBrush,
-          customName: null,
-          customShortCode: null,
-          customColorArgb: null,
-          notes: (existing && !existing.deleted && existing.notes) || '',
-          updatedAt: now,
-          deleted: false
-        };
+    let updated;
+    if (state.activeBrush.type === 'clear') {
+      updated = { dateEpochDay: ed, presetSyncId: null, customName: null, notes: '', updatedAt: now, deleted: true };
+    } else if (state.activeBrush.type === 'preset') {
+      updated = {
+        ...(existing && !existing.deleted ? existing : {}),
+        dateEpochDay: ed, presetSyncId: state.activeBrush.id,
+        customName: null, customShortCode: null, customColorArgb: null,
+        notes: (existing && !existing.deleted && existing.notes) || '',
+        updatedAt: now, deleted: false
+      };
+    } else if (state.activeBrush.type === 'tag') {
+      const tag = state.tags.get(state.activeBrush.id);
+      if (!tag) return;
+      updated = {
+        ...(existing && !existing.deleted ? existing : { dateEpochDay: ed, notes: '' }),
+        dateEpochDay: ed,
+        secondaryTagName: tag.name, secondaryTagCode: tag.shortCode, secondaryTagColorArgb: tag.colorArgb,
+        updatedAt: now, deleted: false
+      };
+    }
     state.assignments.set(ed, updated);
     renderAll();
     await apiSync({ assignments: [updated] });
@@ -623,37 +826,45 @@ function openModal(html) {
   root.classList.remove('hidden');
   root.onclick = (e) => { if (e.target === root) closeModal(); };
 }
-function closeModal() {
-  document.getElementById('modalRoot').classList.add('hidden');
-}
+function closeModal() { document.getElementById('modalRoot').classList.add('hidden'); }
 
-function openDayModal(ed) {
+window.openDayModal = (ed) => {
+  state.selectedEpochDay = ed;
   const { y, m0, d } = epochDayToDate(ed);
   const label = new Date(y, m0, d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
   const presets = activePresets();
-  const curShift = resolveShift(ed);
+  const tags = activeTags();
+  const resolved = resolveShift(ed);
   const curAssign = state.assignments.get(ed);
   const evs = eventsForEpochDay(ed);
 
   openModal(`
-    <div class="row">
-      <h2>${esc(label)}</h2>
-      <button class="icon-btn" onclick="closeModal()">Close</button>
-    </div>
+    <div class="row"><h2>${esc(label)}</h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
     <div class="col">
-      <div style="font-size:12px;color:var(--muted);font-weight:600">ASSIGN SHIFT</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <div style="font-size:11.5px;color:var(--muted);font-weight:700">ASSIGN SHIFT</div>
+      <div class="pill-group">
         ${presets.map(p => `
           <button class="chip ${curAssign && !curAssign.deleted && curAssign.presetSyncId === p.syncId ? 'selected' : ''}"
             onclick="assignPreset(${ed}, '${p.syncId}')">
             <span class="dot" style="background:${argbToHex(p.colorArgb)}"></span>${esc(p.shortCode)} · ${esc(p.name)}
-          </button>`).join('') || '<span style="font-size:13px;color:var(--muted)">No shift presets yet — click Shifts in top bar to add.</span>'}
-        ${curShift ? `<button class="chip" style="color:var(--danger)" onclick="clearShift(${ed})">Clear Shift</button>` : ''}
+          </button>`).join('') || '<span style="font-size:13px;color:var(--muted)">No shift presets yet — click Shifts &amp; Tags to create one.</span>'}
+        ${resolved?.shift ? `<button class="chip" style="color:var(--danger)" onclick="clearShift(${ed})">Clear Shift</button>` : ''}
       </div>
     </div>
+    ${tags.length ? `
+    <div class="col">
+      <div style="font-size:11.5px;color:var(--muted);font-weight:700">SECONDARY TAG</div>
+      <div class="pill-group">
+        ${tags.map(t => `
+          <button class="chip ${resolved?.tagCode === t.shortCode ? 'selected' : ''}" onclick="assignTag(${ed}, '${t.syncId}')">
+            <span class="dot" style="background:${argbToHex(t.colorArgb)}"></span>${esc(t.shortCode)} · ${esc(t.name)}
+          </button>`).join('')}
+        ${resolved?.tagCode ? `<button class="chip" style="color:var(--danger)" onclick="clearTag(${ed})">Clear Tag</button>` : ''}
+      </div>
+    </div>` : ''}
     <div class="col">
       <div class="row">
-        <div style="font-size:12px;color:var(--muted);font-weight:600">EVENTS ON THIS DAY</div>
+        <div style="font-size:11.5px;color:var(--muted);font-weight:700">EVENTS ON THIS DAY</div>
         <button class="btn btn-primary" style="padding:6px 12px;font-size:12.5px" onclick="openEventModal(${ed})">+ Event</button>
       </div>
       ${evs.length === 0 ? '<div style="font-size:13px;color:var(--muted)">No events scheduled.</div>' : evs.map(ev => `
@@ -661,7 +872,7 @@ function openDayModal(ed) {
           <div style="display:flex;align-items:center;gap:10px;min-width:0;cursor:pointer;flex:1" onclick="openEventModal(${ed}, '${ev.syncId}')">
             <span class="dot" style="background:${argbToHex(ev.colorArgb)};flex-shrink:0"></span>
             <div style="min-width:0">
-              <div style="font-weight:600;font-size:14px">${esc(ev.title)}${ev.recurrenceRule ? ` <span style="font-size:11px;color:var(--primary)">↻ ${recurrenceLabel(ev.recurrenceRule)}</span>` : ''}</div>
+              <div style="font-weight:600;font-size:14px">${esc(ev.title)}${ev.recurrenceRule ? ` <span class="rec-badge" style="margin-left:4px">↻ ${recurrenceLabel(ev.recurrenceRule)}</span>` : ''}</div>
               <div style="font-size:12px;color:var(--muted)">${ev.isAllDay ? 'All day' : new Date(ev.startMillis).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) + ' – ' + new Date(ev.endMillis).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${ev.location ? ' · ' + esc(ev.location) : ''}</div>
             </div>
           </div>
@@ -670,16 +881,51 @@ function openDayModal(ed) {
       `).join('')}
     </div>
   `);
-}
+};
 
 window.assignPreset = async (ed, presetSyncId) => {
-  const updated = { dateEpochDay: ed, presetSyncId, notes: '', updatedAt: Date.now(), deleted: false };
+  const existing = state.assignments.get(ed);
+  const updated = {
+    ...(existing && !existing.deleted ? existing : {}),
+    dateEpochDay: ed, presetSyncId, customName: null, notes: (existing && !existing.deleted && existing.notes) || '',
+    updatedAt: Date.now(), deleted: false
+  };
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
   openDayModal(ed);
 };
 window.clearShift = async (ed) => {
-  const updated = { dateEpochDay: ed, presetSyncId: null, notes: '', updatedAt: Date.now(), deleted: true };
+  const existing = state.assignments.get(ed);
+  let updated;
+  if (existing && !existing.deleted && existing.secondaryTagCode) {
+    updated = { ...existing, presetSyncId: null, customName: null, updatedAt: Date.now(), deleted: false };
+  } else {
+    updated = { dateEpochDay: ed, presetSyncId: null, notes: '', updatedAt: Date.now(), deleted: true };
+  }
+  state.assignments.set(ed, updated);
+  await apiSync({ assignments: [updated] });
+  openDayModal(ed);
+};
+window.assignTag = async (ed, tagSyncId) => {
+  const tag = state.tags.get(tagSyncId);
+  if (!tag) return;
+  const existing = state.assignments.get(ed);
+  const updated = {
+    ...(existing && !existing.deleted ? existing : { dateEpochDay: ed, notes: '' }),
+    dateEpochDay: ed, secondaryTagName: tag.name, secondaryTagCode: tag.shortCode, secondaryTagColorArgb: tag.colorArgb,
+    updatedAt: Date.now(), deleted: false
+  };
+  state.assignments.set(ed, updated);
+  await apiSync({ assignments: [updated] });
+  openDayModal(ed);
+};
+window.clearTag = async (ed) => {
+  const existing = state.assignments.get(ed);
+  if (!existing) return;
+  const keepShift = Boolean(existing.presetSyncId || existing.customName);
+  const updated = keepShift
+    ? { ...existing, secondaryTagName: null, secondaryTagCode: null, secondaryTagColorArgb: null, updatedAt: Date.now(), deleted: false }
+    : { dateEpochDay: ed, presetSyncId: null, notes: '', updatedAt: Date.now(), deleted: true };
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
   openDayModal(ed);
@@ -692,56 +938,88 @@ window.deleteEvent = async (syncId, ed) => {
   await apiSync({ events: [tomb] });
   openDayModal(ed);
 };
+window.deleteEventFromList = async (syncId) => {
+  const ev = state.events.get(syncId);
+  if (!ev) return;
+  const tomb = { ...ev, deleted: true, updatedAt: Date.now() };
+  state.events.set(syncId, tomb);
+  await apiSync({ events: [tomb] });
+};
 
-window.openEventModal = (ed, editSyncId = null) => {
+window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
   const existing = editSyncId ? state.events.get(editSyncId) : null;
   let chosenColor = existing ? existing.colorArgb : PALETTE[0];
-  const initStart = existing && !existing.isAllDay
-    ? new Date(existing.startMillis).toTimeString().slice(0,5)
-    : '09:00';
-  const initEnd = existing && !existing.isAllDay
-    ? new Date(existing.endMillis).toTimeString().slice(0,5)
-    : '10:00';
-  const initRule = existing?.recurrenceRule || '';
-  const initUntil = existing?.recurrenceUntilMillis
-    ? new Date(existing.recurrenceUntilMillis).toISOString().slice(0,10)
-    : '';
+  let chosenRule = existing ? (existing.recurrenceRule || '') : (defaultRule || '');
+  const baseEd = existing ? eventStartEpochDay(existing) : ed;
+  const initStart = existing && !existing.isAllDay ? new Date(existing.startMillis).toTimeString().slice(0,5) : '09:00';
+  const initEnd = existing && !existing.isAllDay ? new Date(existing.endMillis).toTimeString().slice(0,5) : '10:00';
+  const initUntil = existing?.recurrenceUntilMillis ? new Date(existing.recurrenceUntilMillis).toISOString().slice(0,10) : '';
+
   openModal(`
-    <div class="row"><h2>${existing ? 'Edit NAS Event' : 'New NAS Event'}</h2><button class="icon-btn" onclick="openDayModal(${ed})">Back</button></div>
-    <form id="evForm" class="col" style="gap:10px">
-      <div class="field"><label>Title</label><input id="evTitle" required value="${esc(existing?.title || '')}" placeholder="Dentist, Flight, Rent, Gym..." /></div>
+    <div class="row">
+      <h2>${existing ? 'Edit Event' : 'New Event'}</h2>
+      <button class="icon-btn" onclick="${state.viewMode === 'recurring' ? 'closeModal()' : `openDayModal(${ed})`}">Back</button>
+    </div>
+    <form id="evForm" class="col" style="gap:11px">
+      <div class="field"><label>Title</label><input id="evTitle" required value="${esc(existing?.title || '')}" placeholder="Gym, Pay Rent, Dentist, Standup..." /></div>
       <div class="row">
+        <div class="field" style="flex:1"><label>Start Date</label><input id="evDate" type="date" value="${epochDayToIso(baseEd)}" required /></div>
         <div class="field" style="flex:1"><label>Start</label><input id="evStart" type="time" value="${initStart}" /></div>
         <div class="field" style="flex:1"><label>End</label><input id="evEnd" type="time" value="${initEnd}" /></div>
       </div>
       <label style="display:flex;align-items:center;gap:8px;font-size:13px"><input id="evAllDay" type="checkbox" style="width:auto" ${existing?.isAllDay ? 'checked' : ''} /> All-day event</label>
-      <div class="row">
-        <div class="field" style="flex:1">
-          <label>Repeat</label>
-          <select id="evRepeat">
-            <option value="" ${initRule === '' ? 'selected' : ''}>Does not repeat</option>
-            <option value="DAILY" ${initRule === 'DAILY' ? 'selected' : ''}>Daily</option>
-            <option value="WEEKLY" ${initRule === 'WEEKLY' ? 'selected' : ''}>Weekly</option>
-            <option value="MONTHLY" ${initRule === 'MONTHLY' ? 'selected' : ''}>Monthly</option>
-            <option value="YEARLY" ${initRule === 'YEARLY' ? 'selected' : ''}>Yearly</option>
-          </select>
-        </div>
-        <div class="field" style="flex:1" id="evUntilWrap">
-          <label>Repeat Until (optional)</label>
-          <input id="evUntil" type="date" value="${initUntil}" />
-        </div>
+
+      <div class="field">
+        <label>↻ Repeat (Auto-fill Recurring Dates)</label>
+        <div class="pill-group" id="repeatPills"></div>
       </div>
+
+      <div class="field" id="untilSection">
+        <label>Repeat Duration / End Date</label>
+        <div class="pill-group" id="durationQuickPills" style="margin-bottom:6px"></div>
+        <input id="evUntil" type="date" value="${initUntil}" placeholder="Leave empty for Forever" />
+      </div>
+
       <div class="field"><label>Color</label><div class="swatches" id="evSwatches"></div></div>
       <div class="field"><label>Location</label><input id="evLoc" value="${esc(existing?.location || '')}" placeholder="Optional" /></div>
       <div class="field"><label>Notes</label><textarea id="evDesc" rows="2" placeholder="Optional">${esc(existing?.description || '')}</textarea></div>
       <button type="submit" class="btn btn-primary">Save to NAS</button>
     </form>
   `);
-  const repSel = document.getElementById('evRepeat');
-  const untilWrap = document.getElementById('evUntilWrap');
-  const syncUntilVisibility = () => { untilWrap.style.opacity = repSel.value ? '1' : '0.45'; document.getElementById('evUntil').disabled = !repSel.value; };
-  repSel.onchange = syncUntilVisibility;
-  syncUntilVisibility();
+
+  const untilSec = document.getElementById('untilSection');
+  const untilInput = document.getElementById('evUntil');
+  const dateInput = document.getElementById('evDate');
+
+  function renderRepeatControls() {
+    const rp = document.getElementById('repeatPills');
+    rp.innerHTML = '';
+    [['','None'],['DAILY','Daily'],['WEEKLY','Weekly'],['MONTHLY','Monthly'],['YEARLY','Yearly']].forEach(([val, lbl]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (chosenRule === val ? ' selected' : '');
+      b.textContent = val ? `↻ ${lbl}` : lbl;
+      b.onclick = () => { chosenRule = val; renderRepeatControls(); };
+      rp.appendChild(b);
+    });
+    untilSec.classList.toggle('hidden', !chosenRule);
+  }
+  renderRepeatControls();
+
+  const dq = document.getElementById('durationQuickPills');
+  [['Forever', 0], ['3 mo', 3], ['6 mo', 6], ['1 yr', 12]].forEach(([lbl, mo]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.textContent = lbl;
+    b.onclick = () => {
+      if (mo === 0) { untilInput.value = ''; return; }
+      const [sy, sm, sd] = dateInput.value.split('-').map(Number);
+      const target = new Date(Date.UTC(sy, (sm || 1) - 1 + mo, sd || 1));
+      untilInput.value = target.toISOString().slice(0, 10);
+    };
+    dq.appendChild(b);
+  });
 
   const sw = document.getElementById('evSwatches');
   PALETTE.forEach((c) => {
@@ -752,16 +1030,11 @@ window.openEventModal = (ed, editSyncId = null) => {
     b.onclick = () => { chosenColor = c; sw.querySelectorAll('.swatch').forEach(x => x.classList.remove('active')); b.classList.add('active'); };
     sw.appendChild(b);
   });
+
   document.getElementById('evForm').onsubmit = async (e) => {
     e.preventDefault();
-    let baseEd = ed;
-    if (existing) {
-      const sd = new Date(existing.startMillis);
-      baseEd = existing.isAllDay
-        ? dateToEpochDay(sd.getUTCFullYear(), sd.getUTCMonth(), sd.getUTCDate())
-        : dateToEpochDay(sd.getFullYear(), sd.getMonth(), sd.getDate());
-    }
-    const { y, m0, d } = epochDayToDate(baseEd);
+    const [y, m1, d] = dateInput.value.split('-').map(Number);
+    const m0 = (m1 || 1) - 1;
     const allDay = document.getElementById('evAllDay').checked;
     let startMillis, endMillis;
     if (allDay) {
@@ -774,11 +1047,10 @@ window.openEventModal = (ed, editSyncId = null) => {
       endMillis = new Date(y, m0, d, eh || 0, em || 0).getTime();
       if (endMillis <= startMillis) endMillis = startMillis + 3600000;
     }
-    const recurrenceRule = repSel.value || null;
-    const untilStr = document.getElementById('evUntil').value;
+    const recurrenceRule = chosenRule || null;
     let recurrenceUntilMillis = null;
-    if (recurrenceRule && untilStr) {
-      const [uy, um, ud] = untilStr.split('-').map(Number);
+    if (recurrenceRule && untilInput.value) {
+      const [uy, um, ud] = untilInput.value.split('-').map(Number);
       recurrenceUntilMillis = Date.UTC(uy, (um || 1) - 1, ud || 1, 23, 59, 59);
     }
     const ev = {
@@ -789,23 +1061,25 @@ window.openEventModal = (ed, editSyncId = null) => {
       startMillis, endMillis, isAllDay: allDay,
       colorArgb: chosenColor,
       reminderMinutes: existing?.reminderMinutes ?? 15,
-      recurrenceRule,
-      recurrenceUntilMillis,
-      updatedAt: Date.now(),
-      deleted: false
+      recurrenceRule, recurrenceUntilMillis,
+      updatedAt: Date.now(), deleted: false
     };
     state.events.set(ev.syncId, ev);
     await apiSync({ events: [ev] });
-    openDayModal(ed);
+    if (state.viewMode === 'recurring') closeModal();
+    else openDayModal(dateToEpochDay(y, m0, d));
   };
 };
 
 function openPresetsModal() {
   const presets = activePresets();
+  const tags = activeTags();
   let chosenColor = PALETTE[0];
+  let chosenTagColor = PALETTE[4];
   openModal(`
-    <div class="row"><h2>Shift Presets</h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
+    <div class="row"><h2>Shifts &amp; Secondary Tags</h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
     <div class="col">
+      <div style="font-size:11.5px;color:var(--muted);font-weight:700">SHIFT PRESETS</div>
       ${presets.map(p => `
         <div class="list-item">
           <div style="display:flex;align-items:center;gap:10px">
@@ -819,9 +1093,8 @@ function openPresetsModal() {
         </div>
       `).join('') || '<div style="font-size:13px;color:var(--muted)">No shift presets yet.</div>'}
     </div>
-    <hr style="border:none;border-top:1px solid var(--border);width:100%" />
-    <form id="presetForm" class="col" style="gap:10px">
-      <div style="font-size:12px;color:var(--muted);font-weight:600">CREATE NEW SHIFT PRESET</div>
+    <form id="presetForm" class="col" style="gap:9px;padding-top:6px;border-top:1px solid var(--border)">
+      <div style="font-size:11.5px;color:var(--muted);font-weight:700">CREATE SHIFT PRESET</div>
       <div class="row">
         <div class="field" style="flex:2"><label>Name</label><input id="pName" required placeholder="Day, Night, Early..." /></div>
         <div class="field" style="flex:1"><label>Code</label><input id="pCode" maxlength="4" placeholder="DAY1" /></div>
@@ -831,9 +1104,26 @@ function openPresetsModal() {
         <div class="field" style="flex:1"><label>End</label><input id="pEnd" type="time" value="19:00" /></div>
       </div>
       <label style="display:flex;align-items:center;gap:8px;font-size:13px"><input id="pOvernight" type="checkbox" style="width:auto" /> Overnight shift (ends next day)</label>
-      <div class="field"><label>Color</label><div class="swatches" id="pSwatches"></div></div>
+      <div class="swatches" id="pSwatches"></div>
       <button type="submit" class="btn btn-primary">Add Shift Preset</button>
     </form>
+    <div class="col" style="padding-top:10px;border-top:1px solid var(--border)">
+      <div style="font-size:11.5px;color:var(--muted);font-weight:700">SECONDARY TAGS (e.g. OT, On-Call)</div>
+      ${tags.map(t => `
+        <div class="list-item">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="tag-pill" style="background:${argbToHex(t.colorArgb)};color:${readableText(t.colorArgb)}">${esc(t.shortCode)}</span>
+            <span style="font-size:14px">${esc(t.name)}</span>
+          </div>
+          <button class="btn btn-danger" style="padding:5px 9px;font-size:12px" onclick="deleteTag('${t.syncId}')">Delete</button>
+        </div>
+      `).join('')}
+      <form id="tagForm" class="row" style="margin-top:4px">
+        <input id="tName" placeholder="Overtime" style="flex:2" required />
+        <input id="tCode" placeholder="OT" maxlength="3" style="flex:1" />
+        <button type="submit" class="btn btn-ghost">+ Tag</button>
+      </form>
+    </div>
   `);
   const sw = document.getElementById('pSwatches');
   PALETTE.forEach((c, idx) => {
@@ -853,17 +1143,23 @@ function openPresetsModal() {
     const startMin = (sh || 0) * 60 + (sm || 0);
     const endMin = (eh || 0) * 60 + (em || 0);
     const p = {
-      syncId: uuid(),
-      name, shortCode: code, colorArgb: chosenColor,
-      startMinute: startMin, endMinute: endMin,
-      isAllDay: false,
+      syncId: uuid(), name, shortCode: code, colorArgb: chosenColor,
+      startMinute: startMin, endMinute: endMin, isAllDay: false,
       isOvernight: document.getElementById('pOvernight').checked || endMin <= startMin,
-      reminderEnabled: true, reminderMinutesBefore: 60,
-      sortOrder: presets.length,
+      reminderEnabled: true, reminderMinutesBefore: 60, sortOrder: presets.length,
       updatedAt: Date.now(), deleted: false
     };
     state.presets.set(p.syncId, p);
     await apiSync({ presets: [p] });
+    openPresetsModal();
+  };
+  document.getElementById('tagForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = document.getElementById('tName').value.trim();
+    const code = (document.getElementById('tCode').value.trim() || name.slice(0,2)).slice(0,3).toUpperCase();
+    const t = { syncId: uuid(), name, shortCode: code, colorArgb: chosenTagColor, updatedAt: Date.now(), deleted: false };
+    state.tags.set(t.syncId, t);
+    await apiSync({ secondaryTags: [t] });
     openPresetsModal();
   };
 }
@@ -876,24 +1172,23 @@ window.deletePreset = async (syncId) => {
   await apiSync({ presets: [tomb] });
   openPresetsModal();
 };
+window.deleteTag = async (syncId) => {
+  const t = state.tags.get(syncId);
+  if (!t) return;
+  const tomb = { ...t, deleted: true, updatedAt: Date.now() };
+  state.tags.set(syncId, tomb);
+  await apiSync({ secondaryTags: [tomb] });
+  openPresetsModal();
+};
 
 function openNasInfoModal() {
   const origin = window.location.origin;
   const icsUrl = `${origin}/api/calendar.ics?token=${encodeURIComponent(state.token)}`;
   openModal(`
-    <div class="row"><h2>${esc(state.serverName)}</h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
-    <div class="field">
-      <label>Server URL (enter this in CalendarS Android / iOS Settings)</label>
-      <input readonly value="${esc(origin)}" onclick="this.select()" />
-    </div>
-    <div class="field">
-      <label>Sync Token (or pair directly using your Passphrase)</label>
-      <input readonly value="${esc(state.token)}" onclick="this.select()" />
-    </div>
-    <div class="field">
-      <label>Read-Only iCalendar (.ics) Feed URL</label>
-      <input readonly value="${esc(icsUrl)}" onclick="this.select()" />
-    </div>
+    <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">v2.2</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
+    <div class="field"><label>Server URL (enter in CalendarS Android / iOS Settings)</label><input readonly value="${esc(origin)}" onclick="this.select()" /></div>
+    <div class="field"><label>Sync Token (or pair using your Passphrase)</label><input readonly value="${esc(state.token)}" onclick="this.select()" /></div>
+    <div class="field"><label>Read-Only iCalendar (.ics) Feed URL (includes Recurring RRULEs)</label><input readonly value="${esc(icsUrl)}" onclick="this.select()" /></div>
     <div class="row">
       <button class="btn btn-ghost" onclick="rotateNasToken()">Rotate Token</button>
       <button class="btn btn-danger" onclick="signOut()">Sign Out</button>
@@ -905,39 +1200,38 @@ window.rotateNasToken = async () => {
   if (!confirm('Rotating the token will require re-pairing your phone apps. Continue?')) return;
   const res = await fetch('/api/auth/rotate', { method: 'POST', headers: { 'Authorization': 'Bearer ' + state.token } });
   const data = await res.json();
-  if (data.token) {
-    state.token = data.token;
-    localStorage.setItem('calendars_token', data.token);
-    openNasInfoModal();
-  }
+  if (data.token) { state.token = data.token; localStorage.setItem('calendars_token', data.token); openNasInfoModal(); }
 };
 window.signOut = () => {
-  state.token = '';
-  localStorage.removeItem('calendars_token');
-  closeModal();
-  showLogin();
+  state.token = ''; localStorage.removeItem('calendars_token'); closeModal(); showLogin();
 };
 
-function esc(s) {
-  return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+function movePeriod(delta) {
+  if (state.viewMode === 'month') {
+    state.viewMonth += delta;
+    if (state.viewMonth < 0) { state.viewMonth = 11; state.viewYear--; }
+    if (state.viewMonth > 11) { state.viewMonth = 0; state.viewYear++; }
+  } else if (state.viewMode === 'week') {
+    state.selectedEpochDay += delta * 7;
+    const p = epochDayToDate(state.selectedEpochDay);
+    state.viewYear = p.y; state.viewMonth = p.m0;
+  } else if (state.viewMode === 'day') {
+    state.selectedEpochDay += delta;
+    const p = epochDayToDate(state.selectedEpochDay);
+    state.viewYear = p.y; state.viewMonth = p.m0;
+  }
+  renderAll();
 }
 
-function showLogin() {
-  document.getElementById('appView').classList.add('hidden');
-  document.getElementById('loginView').classList.remove('hidden');
-}
-function showApp() {
-  document.getElementById('loginView').classList.add('hidden');
-  document.getElementById('appView').classList.remove('hidden');
-}
+function showLogin() { document.getElementById('appView').classList.add('hidden'); document.getElementById('loginView').classList.remove('hidden'); }
+function showApp() { document.getElementById('loginView').classList.add('hidden'); document.getElementById('appView').classList.remove('hidden'); }
 
 document.getElementById('loginForm').onsubmit = async (e) => {
   e.preventDefault();
   const err = document.getElementById('loginErr');
   err.textContent = '';
   const res = await fetch('/api/auth/pair', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ passphrase: document.getElementById('passInput').value })
   });
   const data = await res.json();
@@ -950,21 +1244,32 @@ document.getElementById('loginForm').onsubmit = async (e) => {
   await apiSync();
 };
 
-document.getElementById('prevMonthBtn').onclick = () => { state.viewMonth--; if (state.viewMonth < 0) { state.viewMonth = 11; state.viewYear--; } renderAll(); };
-document.getElementById('nextMonthBtn').onclick = () => { state.viewMonth++; if (state.viewMonth > 11) { state.viewMonth = 0; state.viewYear++; } renderAll(); };
-document.getElementById('jumpToday').onclick = () => { const n = new Date(); state.viewYear = n.getFullYear(); state.viewMonth = n.getMonth(); renderAll(); };
+document.querySelectorAll('#viewSwitcher .glass-tab').forEach(btn => {
+  btn.onclick = () => {
+    state.viewMode = btn.dataset.mode;
+    if (state.viewMode !== 'month') state.paintMode = false;
+    renderAll();
+  };
+});
+
+document.getElementById('prevBtn').onclick = () => movePeriod(-1);
+document.getElementById('nextBtn').onclick = () => movePeriod(1);
+document.getElementById('bottomPrevBtn').onclick = () => movePeriod(-1);
+document.getElementById('bottomNextBtn').onclick = () => movePeriod(1);
+document.getElementById('jumpToday').onclick = () => {
+  const n = new Date();
+  state.viewYear = n.getFullYear(); state.viewMonth = n.getMonth(); state.selectedEpochDay = todayEpochDay();
+  if (state.viewMode === 'recurring') state.viewMode = 'month';
+  renderAll();
+};
+document.getElementById('newEventTopBtn').onclick = () => openEventModal(state.selectedEpochDay);
 document.getElementById('paintToggleBtn').onclick = () => { state.paintMode = !state.paintMode; renderAll(); };
 document.getElementById('presetsBtn').onclick = () => openPresetsModal();
 document.getElementById('syncBtn').onclick = () => apiSync();
 document.getElementById('themeBtn').onclick = () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyTheme(); renderAll(); };
 document.getElementById('nasInfoBtn').onclick = () => openNasInfoModal();
 
-if (state.token) {
-  showApp();
-  apiSync();
-} else {
-  showLogin();
-}
+if (state.token) { showApp(); apiSync(); } else { showLogin(); }
 </script>
 </body>
 </html>

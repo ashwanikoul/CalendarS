@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.shiftcal.app.data.repository.ScheduleRepository
 import com.shiftcal.app.domain.model.AppPreferences
+import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.CalendarViewMode
 import com.shiftcal.app.domain.model.DaySchedule
 import com.shiftcal.app.domain.model.EventRecurrence
@@ -39,6 +40,7 @@ data class CalendarUiState(
     val preferences: AppPreferences = AppPreferences(),
     val presets: List<ShiftPreset> = emptyList(),
     val secondaryTags: List<SecondaryTag> = emptyList(),
+    val recurringEvents: List<CalendarEvent> = emptyList(),
     val schedules: Map<LocalDate, DaySchedule> = emptyMap(),
     val nasSyncStatus: NasSyncStatus = NasSyncStatus(),
     val isPaintMode: Boolean = false,
@@ -130,8 +132,9 @@ class CalendarViewModel(
         undoStack,
         isDaySheetOpen,
         snackbarMessage,
-    ) { undo, sheetOpen, snack ->
-        TransientState(undo, sheetOpen, snack)
+        repository.recurringEvents,
+    ) { undo, sheetOpen, snack, recurring ->
+        TransientState(undo, sheetOpen, snack, recurring)
     }
 
     val uiState: StateFlow<CalendarUiState> = combine(
@@ -154,6 +157,7 @@ class CalendarViewModel(
             preferences = core.prefs,
             presets = core.presets,
             secondaryTags = core.tags,
+            recurringEvents = transient.recurringEvents,
             schedules = core.schedules,
             nasSyncStatus = core.nasStatus,
             isPaintMode = nav.paint,
@@ -581,6 +585,7 @@ class CalendarViewModel(
         val undo: List<PaintUndoEntry>,
         val sheetOpen: Boolean,
         val snack: String?,
+        val recurringEvents: List<CalendarEvent>,
     )
 
     class Factory(private val repository: ScheduleRepository) : ViewModelProvider.Factory {

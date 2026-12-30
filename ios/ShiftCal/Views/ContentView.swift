@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var showCustomShiftSheet = false
     @State private var showNewTagSheet = false
     @State private var showNewEventSheet = false
+    @State private var defaultNewEventRule: String? = nil
     @State private var editingEvent: CalendarEventItem?
     @State private var monthPageOffset: Int? = 0
     @State private var weekPageOffset: Int? = 0
@@ -443,6 +444,11 @@ struct ContentView: View {
                     showSettings = false
                     editingPreset = preset
                 },
+                onAddRecurringEvent: {
+                    showSettings = false
+                    defaultNewEventRule = "WEEKLY"
+                    showNewEventSheet = true
+                },
                 onAddTag: {
                     showSettings = false
                     showNewTagSheet = true
@@ -486,10 +492,11 @@ struct ContentView: View {
             }
         }
         // New Local / NAS Event Sheet
-        .sheet(isPresented: $showNewEventSheet) {
+        .sheet(isPresented: $showNewEventSheet, onDismiss: { defaultNewEventRule = nil }) {
             EventEditorSheet(
                 day: store.selectedDay,
-                existingEvent: nil
+                existingEvent: nil,
+                initialRecurrenceRule: defaultNewEventRule
             ) { id, title, notes, loc, start, end, allDay, colorHex, rem, rule, untilMs in
                 store.saveLocalEvent(
                     existingId: id,

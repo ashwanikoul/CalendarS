@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-SERVER_VERSION = "2.1.0"
+SERVER_VERSION = "2.2.0"
 HOST = os.environ.get("CALENDARS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("CALENDARS_PORT", "8787"))
 DATA_DIR = Path(os.environ.get("CALENDARS_DATA_DIR", "/data"))
@@ -679,7 +679,9 @@ class CalendarSHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
         self.end_headers()
         self.wfile.write(body)
 

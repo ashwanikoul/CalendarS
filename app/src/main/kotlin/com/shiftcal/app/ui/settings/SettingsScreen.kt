@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.shiftcal.app.domain.model.AppPreferences
+import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.NasConnectionState
 import com.shiftcal.app.domain.model.NasSyncStatus
 import com.shiftcal.app.domain.model.SecondaryTag
@@ -76,11 +77,15 @@ fun SettingsScreen(
     preferences: AppPreferences,
     presets: List<ShiftPreset>,
     secondaryTags: List<SecondaryTag>,
+    recurringEvents: List<CalendarEvent>,
     nasSyncStatus: NasSyncStatus,
     onBack: () -> Unit,
     onAddPreset: () -> Unit,
     onEditPreset: (ShiftPreset) -> Unit,
     onDeletePreset: (Long) -> Unit,
+    onAddRecurringEvent: () -> Unit,
+    onEditRecurringEvent: (CalendarEvent) -> Unit,
+    onDeleteRecurringEvent: (Long) -> Unit,
     onAddSecondaryTag: () -> Unit,
     onDeleteSecondaryTag: (SecondaryTag) -> Unit,
     onWeekStartDayChange: (DayOfWeek) -> Unit,
@@ -358,6 +363,68 @@ fun SettingsScreen(
                                 }
                                 IconButton(onClick = { onDeletePreset(preset.id) }) {
                                     Icon(Icons.Default.Delete, contentDescription = "Delete preset", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 2b. Recurring Events (Daily / Weekly / Monthly / Yearly)
+            SectionHeader(title = "Recurring Events", actionLabel = "Add", onAction = onAddRecurringEvent)
+            if (recurringEvents.isEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "No recurring events yet. Add Daily, Weekly, Monthly, or Yearly events to auto-fill all matching dates.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    recurringEvents.forEach { ev ->
+                        val color = ShiftPalette.colorFromArgb(ev.colorArgb)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onEditRecurringEvent(ev) },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(color),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ev.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "↻ ${ev.recurrenceRule.label}" +
+                                            if (ev.isAllDay) " · All day" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                IconButton(onClick = { onEditRecurringEvent(ev) }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Edit recurring event", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { onDeleteRecurringEvent(ev.eventId) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete recurring event", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }

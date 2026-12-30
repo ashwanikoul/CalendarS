@@ -121,6 +121,9 @@ interface ShiftCalDao {
     )
     suspend fun getEventsInRange(startMillis: Long, endMillis: Long): List<LocalEventEntity>
 
+    @Query("SELECT * FROM local_events WHERE deleted = 0 AND recurrenceRule IS NOT NULL ORDER BY title ASC")
+    fun observeRecurringEvents(): Flow<List<LocalEventEntity>>
+
     @Query("SELECT * FROM local_events")
     suspend fun getAllEventsForSync(): List<LocalEventEntity>
 
