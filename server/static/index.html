@@ -455,17 +455,50 @@ function activePresets() {
   return [...state.presets.values()].filter(p => !p.deleted).sort((a,b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name));
 }
 
-function eventsForEpochDay(ed) {
+function recurrenceLabel(rule) {
+  if (!rule) return '';
+  return { DAILY: 'Daily', WEEKLY: 'Weekly', MONTHLY: 'Monthly', YEARLY: 'Yearly' }[rule] || '';
+}
+
+function eventMatchesEpochDay(e, ed) {
   const { y, m0, d } = epochDayToDate(ed);
   const localStart = new Date(y, m0, d, 0, 0, 0, 0).getTime();
   const localEnd = new Date(y, m0, d + 1, 0, 0, 0, 0).getTime();
   const utcStart = Date.UTC(y, m0, d);
   const utcEnd = Date.UTC(y, m0, d + 1);
-  return [...state.events.values()].filter(e => {
-    if (e.deleted) return false;
+  if (!e.recurrenceRule) {
     if (e.isAllDay) return e.startMillis < utcEnd && e.endMillis > utcStart;
     return e.startMillis < localEnd && e.endMillis > localStart;
-  }).sort((a,b) => (a.isAllDay === b.isAllDay ? a.startMillis - b.startMillis : (a.isAllDay ? -1 : 1)));
+  }
+  const sDate = e.isAllDay ? new Date(e.startMillis) : new Date(e.startMillis);
+  const sy = e.isAllDay ? sDate.getUTCFullYear() : sDate.getFullYear();
+  const sm0 = e.isAllDay ? sDate.getUTCMonth() : sDate.getMonth();
+  const sd = e.isAllDay ? sDate.getUTCDate() : sDate.getDate();
+  const startEd = dateToEpochDay(sy, sm0, sd);
+  if (ed < startEd) return false;
+  if (e.recurrenceUntilMillis) {
+    const uDate = new Date(e.recurrenceUntilMillis);
+    const uEd = dateToEpochDay(uDate.getUTCFullYear(), uDate.getUTCMonth(), uDate.getUTCDate());
+    if (ed > uEd) return false;
+  }
+  if (e.recurrenceRule === 'DAILY') return true;
+  if (e.recurrenceRule === 'WEEKLY') return (ed - startEd) % 7 === 0;
+  if (e.recurrenceRule === 'MONTHLY') {
+    const daysInTarget = new Date(y, m0 + 1, 0).getDate();
+    return d === Math.min(sd, daysInTarget);
+  }
+  if (e.recurrenceRule === 'YEARLY') {
+    if (m0 !== sm0) return false;
+    const daysInTarget = new Date(y, m0 + 1, 0).getDate();
+    return d === Math.min(sd, daysInTarget);
+  }
+  return false;
+}
+
+function eventsForEpochDay(ed) {
+  return [...state.events.values()]
+    .filter(e => !e.deleted && eventMatchesEpochDay(e, ed))
+    .sort((a,b) => (a.isAllDay === b.isAllDay ? a.startMillis - b.startMillis : (a.isAllDay ? -1 : 1)));
 }
 
 function resolveShift(ed) {
@@ -546,7 +579,8 @@ function renderAll() {
       html += `<div class="spill">→${fmtMin(spill.endMinute)}</div>`;
     }
     evs.slice(0, 3).forEach(ev => {
-      html += `<div class="event-pill" style="background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)}">${esc(ev.title)}</div>`;
+      const prefix = ev.recurrenceRule ? '↻ ' : '';
+      html += `<div class="event-pill" style="background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)}">${prefix}${esc(ev.title)}</div>`;
     });
     if (evs.length > 3) {
       html += `<div class="spill">+${evs.length - 3}</div>`;
@@ -624,10 +658,10 @@ function openDayModal(ed) {
       </div>
       ${evs.length === 0 ? '<div style="font-size:13px;color:var(--muted)">No events scheduled.</div>' : evs.map(ev => `
         <div class="list-item">
-          <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;cursor:pointer;flex:1" onclick="openEventModal(${ed}, '${ev.syncId}')">
             <span class="dot" style="background:${argbToHex(ev.colorArgb)};flex-shrink:0"></span>
             <div style="min-width:0">
-              <div style="font-weight:600;font-size:14px">${esc(ev.title)}</div>
+              <div style="font-weight:600;font-size:14px">${esc(ev.title)}${ev.recurrenceRule ? ` <span style="font-size:11px;color:var(--primary)">↻ ${recurrenceLabel(ev.recurrenceRule)}</span>` : ''}</div>
               <div style="font-size:12px;color:var(--muted)">${ev.isAllDay ? 'All day' : new Date(ev.startMillis).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) + ' – ' + new Date(ev.endMillis).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${ev.location ? ' · ' + esc(ev.location) : ''}</div>
             </div>
           </div>
@@ -659,35 +693,75 @@ window.deleteEvent = async (syncId, ed) => {
   openDayModal(ed);
 };
 
-window.openEventModal = (ed) => {
-  let chosenColor = PALETTE[0];
+window.openEventModal = (ed, editSyncId = null) => {
+  const existing = editSyncId ? state.events.get(editSyncId) : null;
+  let chosenColor = existing ? existing.colorArgb : PALETTE[0];
+  const initStart = existing && !existing.isAllDay
+    ? new Date(existing.startMillis).toTimeString().slice(0,5)
+    : '09:00';
+  const initEnd = existing && !existing.isAllDay
+    ? new Date(existing.endMillis).toTimeString().slice(0,5)
+    : '10:00';
+  const initRule = existing?.recurrenceRule || '';
+  const initUntil = existing?.recurrenceUntilMillis
+    ? new Date(existing.recurrenceUntilMillis).toISOString().slice(0,10)
+    : '';
   openModal(`
-    <div class="row"><h2>New NAS Event</h2><button class="icon-btn" onclick="openDayModal(${ed})">Back</button></div>
+    <div class="row"><h2>${existing ? 'Edit NAS Event' : 'New NAS Event'}</h2><button class="icon-btn" onclick="openDayModal(${ed})">Back</button></div>
     <form id="evForm" class="col" style="gap:10px">
-      <div class="field"><label>Title</label><input id="evTitle" required placeholder="Dentist, Flight, Dinner..." /></div>
+      <div class="field"><label>Title</label><input id="evTitle" required value="${esc(existing?.title || '')}" placeholder="Dentist, Flight, Rent, Gym..." /></div>
       <div class="row">
-        <div class="field" style="flex:1"><label>Start</label><input id="evStart" type="time" value="09:00" /></div>
-        <div class="field" style="flex:1"><label>End</label><input id="evEnd" type="time" value="10:00" /></div>
+        <div class="field" style="flex:1"><label>Start</label><input id="evStart" type="time" value="${initStart}" /></div>
+        <div class="field" style="flex:1"><label>End</label><input id="evEnd" type="time" value="${initEnd}" /></div>
       </div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:13px"><input id="evAllDay" type="checkbox" style="width:auto" /> All-day event</label>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px"><input id="evAllDay" type="checkbox" style="width:auto" ${existing?.isAllDay ? 'checked' : ''} /> All-day event</label>
+      <div class="row">
+        <div class="field" style="flex:1">
+          <label>Repeat</label>
+          <select id="evRepeat">
+            <option value="" ${initRule === '' ? 'selected' : ''}>Does not repeat</option>
+            <option value="DAILY" ${initRule === 'DAILY' ? 'selected' : ''}>Daily</option>
+            <option value="WEEKLY" ${initRule === 'WEEKLY' ? 'selected' : ''}>Weekly</option>
+            <option value="MONTHLY" ${initRule === 'MONTHLY' ? 'selected' : ''}>Monthly</option>
+            <option value="YEARLY" ${initRule === 'YEARLY' ? 'selected' : ''}>Yearly</option>
+          </select>
+        </div>
+        <div class="field" style="flex:1" id="evUntilWrap">
+          <label>Repeat Until (optional)</label>
+          <input id="evUntil" type="date" value="${initUntil}" />
+        </div>
+      </div>
       <div class="field"><label>Color</label><div class="swatches" id="evSwatches"></div></div>
-      <div class="field"><label>Location</label><input id="evLoc" placeholder="Optional" /></div>
-      <div class="field"><label>Notes</label><textarea id="evDesc" rows="2" placeholder="Optional"></textarea></div>
+      <div class="field"><label>Location</label><input id="evLoc" value="${esc(existing?.location || '')}" placeholder="Optional" /></div>
+      <div class="field"><label>Notes</label><textarea id="evDesc" rows="2" placeholder="Optional">${esc(existing?.description || '')}</textarea></div>
       <button type="submit" class="btn btn-primary">Save to NAS</button>
     </form>
   `);
+  const repSel = document.getElementById('evRepeat');
+  const untilWrap = document.getElementById('evUntilWrap');
+  const syncUntilVisibility = () => { untilWrap.style.opacity = repSel.value ? '1' : '0.45'; document.getElementById('evUntil').disabled = !repSel.value; };
+  repSel.onchange = syncUntilVisibility;
+  syncUntilVisibility();
+
   const sw = document.getElementById('evSwatches');
-  PALETTE.forEach((c, idx) => {
+  PALETTE.forEach((c) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'swatch' + (idx === 0 ? ' active' : '');
+    b.className = 'swatch' + (c === chosenColor ? ' active' : '');
     b.style.background = argbToHex(c);
     b.onclick = () => { chosenColor = c; sw.querySelectorAll('.swatch').forEach(x => x.classList.remove('active')); b.classList.add('active'); };
     sw.appendChild(b);
   });
   document.getElementById('evForm').onsubmit = async (e) => {
     e.preventDefault();
-    const { y, m0, d } = epochDayToDate(ed);
+    let baseEd = ed;
+    if (existing) {
+      const sd = new Date(existing.startMillis);
+      baseEd = existing.isAllDay
+        ? dateToEpochDay(sd.getUTCFullYear(), sd.getUTCMonth(), sd.getUTCDate())
+        : dateToEpochDay(sd.getFullYear(), sd.getMonth(), sd.getDate());
+    }
+    const { y, m0, d } = epochDayToDate(baseEd);
     const allDay = document.getElementById('evAllDay').checked;
     let startMillis, endMillis;
     if (allDay) {
@@ -700,14 +774,23 @@ window.openEventModal = (ed) => {
       endMillis = new Date(y, m0, d, eh || 0, em || 0).getTime();
       if (endMillis <= startMillis) endMillis = startMillis + 3600000;
     }
+    const recurrenceRule = repSel.value || null;
+    const untilStr = document.getElementById('evUntil').value;
+    let recurrenceUntilMillis = null;
+    if (recurrenceRule && untilStr) {
+      const [uy, um, ud] = untilStr.split('-').map(Number);
+      recurrenceUntilMillis = Date.UTC(uy, (um || 1) - 1, ud || 1, 23, 59, 59);
+    }
     const ev = {
-      syncId: uuid(),
+      syncId: existing ? existing.syncId : uuid(),
       title: document.getElementById('evTitle').value.trim(),
       description: document.getElementById('evDesc').value.trim(),
       location: document.getElementById('evLoc').value.trim(),
       startMillis, endMillis, isAllDay: allDay,
       colorArgb: chosenColor,
-      reminderMinutes: 15,
+      reminderMinutes: existing?.reminderMinutes ?? 15,
+      recurrenceRule,
+      recurrenceUntilMillis,
       updatedAt: Date.now(),
       deleted: false
     };

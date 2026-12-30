@@ -88,6 +88,27 @@ data class ResolvedShift(
         get() = ShiftTimeUtils.formatDuration(startMinute, endMinute, isAllDay, isOvernight)
 }
 
+enum class EventRecurrence(val label: String) {
+    NONE("None"),
+    DAILY("Daily"),
+    WEEKLY("Weekly"),
+    MONTHLY("Monthly"),
+    YEARLY("Yearly"),
+    ;
+
+    fun toWireValue(): String? = if (this == NONE) null else name
+
+    companion object {
+        fun fromWireValue(raw: String?): EventRecurrence = when (raw?.trim()?.uppercase()) {
+            "DAILY" -> DAILY
+            "WEEKLY" -> WEEKLY
+            "MONTHLY" -> MONTHLY
+            "YEARLY" -> YEARLY
+            else -> NONE
+        }
+    }
+}
+
 data class CalendarEvent(
     val eventId: Long,
     val calendarId: Long,
@@ -101,6 +122,8 @@ data class CalendarEvent(
     val isAllDay: Boolean = false,
     val colorArgb: Long,
     val reminderMinutes: Int? = null,
+    val recurrenceRule: EventRecurrence = EventRecurrence.NONE,
+    val recurrenceUntilMillis: Long? = null,
 )
 
 data class DeviceCalendar(

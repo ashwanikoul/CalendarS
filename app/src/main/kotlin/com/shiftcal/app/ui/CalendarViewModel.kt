@@ -7,6 +7,7 @@ import com.shiftcal.app.data.repository.ScheduleRepository
 import com.shiftcal.app.domain.model.AppPreferences
 import com.shiftcal.app.domain.model.CalendarViewMode
 import com.shiftcal.app.domain.model.DaySchedule
+import com.shiftcal.app.domain.model.EventRecurrence
 import com.shiftcal.app.domain.model.NasConnectionState
 import com.shiftcal.app.domain.model.NasSyncStatus
 import com.shiftcal.app.domain.model.PaintBrush
@@ -502,6 +503,8 @@ class CalendarViewModel(
         isAllDay: Boolean,
         colorArgb: Long,
         reminderMinutes: Int?,
+        recurrenceRule: EventRecurrence = EventRecurrence.NONE,
+        recurrenceUntilMillis: Long? = null,
     ) {
         viewModelScope.launch {
             repository.saveLocalEvent(
@@ -514,8 +517,14 @@ class CalendarViewModel(
                 isAllDay = isAllDay,
                 colorArgb = colorArgb,
                 reminderMinutes = reminderMinutes,
+                recurrenceRule = recurrenceRule,
+                recurrenceUntilMillis = recurrenceUntilMillis,
             )
-            snackbarMessage.value = if (existingEventId == null) "Event saved" else "Event updated"
+            snackbarMessage.value = when {
+                existingEventId != null -> "Event updated"
+                recurrenceRule != EventRecurrence.NONE -> "Recurring ${recurrenceRule.label.lowercase()} event saved"
+                else -> "Event saved"
+            }
             scheduleDebouncedAutoSync()
         }
     }

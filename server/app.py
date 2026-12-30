@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-SERVER_VERSION = "2.0.0"
+SERVER_VERSION = "2.1.0"
 HOST = os.environ.get("CALENDARS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("CALENDARS_PORT", "8787"))
 DATA_DIR = Path(os.environ.get("CALENDARS_DATA_DIR", "/data"))
@@ -122,6 +122,8 @@ def init_db() -> str:
                     is_all_day INTEGER NOT NULL DEFAULT 0,
                     color_argb INTEGER NOT NULL,
                     reminder_minutes INTEGER,
+                    recurrence_rule TEXT,
+                    recurrence_until_millis INTEGER,
                     updated_at INTEGER NOT NULL,
                     deleted INTEGER NOT NULL DEFAULT 0
                 );
@@ -133,6 +135,12 @@ def init_db() -> str:
                 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start_millis);
                 """
             )
+            # Lossless schema upgrade for existing v2.0 databases
+            ev_cols = {r["name"] for r in conn.execute("PRAGMA table_info(events)").fetchall()}
+            if "recurrence_rule" not in ev_cols:
+                conn.execute("ALTER TABLE events ADD COLUMN recurrence_rule TEXT")
+            if "recurrence_until_millis" not in ev_cols:
+                conn.execute("ALTER TABLE events ADD COLUMN recurrence_until_millis INTEGER")
             if ENV_SYNC_TOKEN:
                 conn.execute(
                     "INSERT INTO meta(key, value) VALUES('sync_token', ?) "
@@ -268,6 +276,8 @@ def row_to_event(r: sqlite3.Row) -> dict[str, Any]:
         "isAllDay": bool(r["is_all_day"]),
         "colorArgb": r["color_argb"],
         "reminderMinutes": r["reminder_minutes"],
+        "recurrenceRule": r["recurrence_rule"],
+        "recurrenceUntilMillis": r["recurrence_until_millis"],
         "updatedAt": r["updated_at"],
         "deleted": bool(r["deleted"]),
     }
@@ -445,12 +455,19 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                 ).fetchone()
                 if existing is None or inc_updated >= existing["updated_at"]:
                     rem_min = item.get("reminderMinutes")
+                    raw_rule = item.get("recurrenceRule")
+                    rule = str(raw_rule).strip().upper() if raw_rule else None
+                    if rule not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+                        rule = None
+                    raw_until = item.get("recurrenceUntilMillis")
+                    until_ms = None if raw_until is None else int(raw_until)
                     conn.execute(
                         """
                         INSERT INTO events(
                             sync_id, title, description, location, start_millis, end_millis,
-                            is_all_day, color_argb, reminder_minutes, updated_at, deleted
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            is_all_day, color_argb, reminder_minutes,
+                            recurrence_rule, recurrence_until_millis, updated_at, deleted
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(sync_id) DO UPDATE SET
                             title=excluded.title,
                             description=excluded.description,
@@ -460,6 +477,8 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                             is_all_day=excluded.is_all_day,
                             color_argb=excluded.color_argb,
                             reminder_minutes=excluded.reminder_minutes,
+                            recurrence_rule=excluded.recurrence_rule,
+                            recurrence_until_millis=excluded.recurrence_until_millis,
                             updated_at=excluded.updated_at,
                             deleted=excluded.deleted
                         """,
@@ -473,6 +492,8 @@ def perform_sync(payload: dict[str, Any]) -> dict[str, Any]:
                             1 if item.get("isAllDay") else 0,
                             int(item.get("colorArgb", 0xFF3B82F6)),
                             None if rem_min is None else int(rem_min),
+                            rule,
+                            until_ms,
                             inc_updated,
                             1 if item.get("deleted") else 0,
                         ),
@@ -617,6 +638,13 @@ def build_ics_feed() -> str:
         else:
             lines.append(f"DTSTART:{start_utc.strftime('%Y%m%dT%H%M%SZ')}")
             lines.append(f"DTEND:{end_utc.strftime('%Y%m%dT%H%M%SZ')}")
+        rule = ev["recurrence_rule"]
+        if rule in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+            rrule = f"RRULE:FREQ={rule}"
+            if ev["recurrence_until_millis"]:
+                until_utc = dt.datetime.fromtimestamp(ev["recurrence_until_millis"] / 1000.0, tz=dt.timezone.utc)
+                rrule += f";UNTIL={until_utc.strftime('%Y%m%dT235959Z')}"
+            lines.append(rrule)
         if ev["location"]:
             lines.append(f"LOCATION:{ics_escape(ev['location'])}")
         if ev["description"]:

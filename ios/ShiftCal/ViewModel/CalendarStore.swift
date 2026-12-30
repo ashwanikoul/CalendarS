@@ -281,6 +281,8 @@ final class CalendarStore: ObservableObject {
                     isAllDay: $0.isAllDay,
                     colorArgb: Int64($0.colorHex),
                     reminderMinutes: $0.reminderMinutes,
+                    recurrenceRule: $0.recurrenceRule,
+                    recurrenceUntilMillis: $0.recurrenceUntilMillis,
                     updatedAt: $0.updatedAt,
                     deleted: $0.deleted
                 )
@@ -418,6 +420,8 @@ final class CalendarStore: ObservableObject {
                     isAllDay: dto.isAllDay,
                     colorHex: UInt32(truncatingIfNeeded: dto.colorArgb),
                     reminderMinutes: dto.reminderMinutes,
+                    recurrenceRule: dto.recurrenceRule,
+                    recurrenceUntilMillis: dto.recurrenceUntilMillis,
                     updatedAt: dto.updatedAt,
                     deleted: dto.deleted
                 )
@@ -644,6 +648,14 @@ final class CalendarStore: ObservableObject {
 
     // MARK: - Local / NAS Events CRUD
 
+    func eventRecurrenceRule(for id: String) -> String? {
+        eventsById[id]?.recurrenceRule
+    }
+
+    func eventRecurrenceUntilMillis(for id: String) -> Int64? {
+        eventsById[id]?.recurrenceUntilMillis
+    }
+
     func saveLocalEvent(
         existingId: String?,
         title: String,
@@ -653,19 +665,41 @@ final class CalendarStore: ObservableObject {
         endDate: Date,
         isAllDay: Bool,
         colorHex: UInt32,
-        reminderMinutes: Int?
+        reminderMinutes: Int?,
+        recurrenceRule: String? = nil,
+        recurrenceUntilMillis: Int64? = nil
     ) {
         let sid = existingId ?? UUID().uuidString
+        let existing = existingId.flatMap { eventsById[$0] }
+        var finalStart = startDate
+        var finalEnd = endDate
+        if let ex = existing, ex.recurrenceRule != nil, recurrenceRule != nil {
+            let origDay = CalendarDay(date: ex.startDate)
+            if isAllDay {
+                finalStart = origDay.toDate()
+                finalEnd = origDay.addingDays(1).toDate()
+            } else {
+                let cal = Calendar.current
+                let comps = cal.dateComponents([.hour, .minute], from: startDate)
+                let duration = max(900, endDate.timeIntervalSince(startDate))
+                if let anchored = cal.date(bySettingHour: comps.hour ?? 9, minute: comps.minute ?? 0, second: 0, of: origDay.toDate()) {
+                    finalStart = anchored
+                    finalEnd = anchored.addingTimeInterval(duration)
+                }
+            }
+        }
         eventsById[sid] = LocalNasEvent(
             id: sid,
             title: title,
             notes: notes,
             location: location,
-            startDate: startDate,
-            endDate: endDate,
+            startDate: finalStart,
+            endDate: finalEnd,
             isAllDay: isAllDay,
             colorHex: colorHex,
             reminderMinutes: reminderMinutes,
+            recurrenceRule: recurrenceRule,
+            recurrenceUntilMillis: recurrenceRule == nil ? nil : recurrenceUntilMillis,
             updatedAt: nowMs(),
             deleted: false
         )
@@ -789,25 +823,73 @@ final class CalendarStore: ObservableObject {
         return result
     }
 
-    private func activeCalendarEvents() -> [CalendarEventItem] {
-        eventsById.values
-            .filter { !$0.deleted }
-            .map {
-                CalendarEventItem(
-                    id: $0.id,
-                    calendarId: "nas",
-                    calendarName: nasConfig.serverName.isEmpty ? "CalendarS NAS" : nasConfig.serverName,
-                    sourceTitle: "Local / NAS",
-                    title: $0.title,
-                    notes: $0.notes,
-                    location: $0.location,
-                    startDate: $0.startDate,
-                    endDate: $0.endDate,
-                    isAllDay: $0.isAllDay,
-                    colorHex: $0.colorHex,
-                    reminderMinutes: $0.reminderMinutes
+    private func expandedCalendarEvents(for days: [CalendarDay]) -> [CalendarEventItem] {
+        let cal = Calendar.current
+        let calName = nasConfig.serverName.isEmpty ? "CalendarS NAS" : nasConfig.serverName
+        var output: [CalendarEventItem] = []
+
+        for ev in eventsById.values where !ev.deleted {
+            guard let rule = ev.recurrenceRule, ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].contains(rule) else {
+                output.append(
+                    CalendarEventItem(
+                        id: ev.id, calendarId: "nas", calendarName: calName, sourceTitle: "Local / NAS",
+                        title: ev.title, notes: ev.notes, location: ev.location,
+                        startDate: ev.startDate, endDate: ev.endDate, isAllDay: ev.isAllDay,
+                        colorHex: ev.colorHex, reminderMinutes: ev.reminderMinutes
+                    )
+                )
+                continue
+            }
+
+            let startDay = CalendarDay(date: ev.startDate)
+            let startEpoch = epochDay(for: startDay)
+            let untilEpoch = ev.recurrenceUntilMillis.map { Int64(floor(Double($0) / 86_400_000.0)) }
+            let timeComps = cal.dateComponents([.hour, .minute], from: ev.startDate)
+            let duration = max(900, ev.endDate.timeIntervalSince(ev.startDate))
+
+            for day in days {
+                let ed = epochDay(for: day)
+                if ed < startEpoch { continue }
+                if let u = untilEpoch, ed > u { continue }
+
+                let matches: Bool
+                switch rule {
+                case "DAILY":
+                    matches = true
+                case "WEEKLY":
+                    matches = (ed - startEpoch) % 7 == 0
+                case "MONTHLY":
+                    let maxDay = YearMonthKey(day: day).daysInMonth()
+                    matches = day.day == min(startDay.day, maxDay)
+                case "YEARLY":
+                    let maxDay = YearMonthKey(day: day).daysInMonth()
+                    matches = day.month == startDay.month && day.day == min(startDay.day, maxDay)
+                default:
+                    matches = false
+                }
+                guard matches else { continue }
+
+                let occStart: Date
+                let occEnd: Date
+                if ev.isAllDay {
+                    occStart = day.toDate()
+                    occEnd = day.addingDays(1).toDate()
+                } else {
+                    occStart = cal.date(bySettingHour: timeComps.hour ?? 9, minute: timeComps.minute ?? 0, second: 0, of: day.toDate()) ?? day.toDate()
+                    occEnd = occStart.addingTimeInterval(duration)
+                }
+
+                output.append(
+                    CalendarEventItem(
+                        id: ev.id, calendarId: "nas", calendarName: "\(calName) · ↻ \(rule.capitalized)", sourceTitle: "Local / NAS",
+                        title: "↻ \(ev.title)", notes: ev.notes, location: ev.location,
+                        startDate: occStart, endDate: occEnd, isAllDay: ev.isAllDay,
+                        colorHex: ev.colorHex, reminderMinutes: ev.reminderMinutes
+                    )
                 )
             }
+        }
+        return output
     }
 
     private func rebuildSchedules() {
@@ -816,7 +898,7 @@ final class CalendarStore: ObservableObject {
             days: days,
             presets: presets,
             assignments: Array(assignmentsByKey.values),
-            calendarEvents: activeCalendarEvents(),
+            calendarEvents: expandedCalendarEvents(for: days),
             autoMatchEnabled: false
         )
     }
@@ -828,7 +910,7 @@ final class CalendarStore: ObservableObject {
             days: upcomingDays,
             presets: presets,
             assignments: Array(assignmentsByKey.values),
-            calendarEvents: activeCalendarEvents(),
+            calendarEvents: expandedCalendarEvents(for: upcomingDays),
             autoMatchEnabled: false
         )
         Task {

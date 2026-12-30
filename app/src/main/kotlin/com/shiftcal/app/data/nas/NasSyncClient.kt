@@ -83,6 +83,8 @@ data class NasEventDto(
     val isAllDay: Boolean = false,
     val colorArgb: Long = 0xFF3B82F6L,
     val reminderMinutes: Int? = null,
+    val recurrenceRule: String? = null,
+    val recurrenceUntilMillis: Long? = null,
     val updatedAt: Long,
     val deleted: Boolean = false,
 )

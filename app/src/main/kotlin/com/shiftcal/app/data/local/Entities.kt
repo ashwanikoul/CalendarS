@@ -3,6 +3,7 @@ package com.shiftcal.app.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.shiftcal.app.domain.model.CalendarEvent
+import com.shiftcal.app.domain.model.EventRecurrence
 import com.shiftcal.app.domain.model.SecondaryTag
 import com.shiftcal.app.domain.model.ShiftAssignment
 import com.shiftcal.app.domain.model.ShiftPreset
@@ -192,6 +193,8 @@ data class LocalEventEntity(
     val isAllDay: Boolean = false,
     val colorArgb: Long = 0xFF3B82F6L,
     val reminderMinutes: Int? = null,
+    val recurrenceRule: String? = null,
+    val recurrenceUntilMillis: Long? = null,
     val updatedAt: Long = System.currentTimeMillis(),
     val deleted: Boolean = false,
 ) {
@@ -208,5 +211,7 @@ data class LocalEventEntity(
         isAllDay = isAllDay,
         colorArgb = colorArgb,
         reminderMinutes = reminderMinutes,
+        recurrenceRule = EventRecurrence.fromWireValue(recurrenceRule),
+        recurrenceUntilMillis = recurrenceUntilMillis,
     )
 }

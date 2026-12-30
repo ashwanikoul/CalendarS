@@ -821,7 +821,7 @@ fun ShiftCalApp(
                     showNewEventDialog = false
                     editingEvent = null
                 },
-                onSave = { eventId, title, desc, loc, startMs, endMs, allDay, colorArgb, remMins ->
+                onSave = { eventId, title, desc, loc, startMs, endMs, allDay, colorArgb, remMins, recurrence, untilMs ->
                     viewModel.saveLocalEvent(
                         existingEventId = eventId,
                         title = title,
@@ -832,6 +832,8 @@ fun ShiftCalApp(
                         isAllDay = allDay,
                         colorArgb = colorArgb,
                         reminderMinutes = remMins,
+                        recurrenceRule = recurrence,
+                        recurrenceUntilMillis = untilMs,
                     )
                     showNewEventDialog = false
                     editingEvent = null

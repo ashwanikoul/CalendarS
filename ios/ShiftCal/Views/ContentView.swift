@@ -490,7 +490,7 @@ struct ContentView: View {
             EventEditorSheet(
                 day: store.selectedDay,
                 existingEvent: nil
-            ) { id, title, notes, loc, start, end, allDay, colorHex, rem in
+            ) { id, title, notes, loc, start, end, allDay, colorHex, rem, rule, untilMs in
                 store.saveLocalEvent(
                     existingId: id,
                     title: title,
@@ -500,7 +500,9 @@ struct ContentView: View {
                     endDate: end,
                     isAllDay: allDay,
                     colorHex: colorHex,
-                    reminderMinutes: rem
+                    reminderMinutes: rem,
+                    recurrenceRule: rule,
+                    recurrenceUntilMillis: untilMs
                 )
             }
         }
@@ -509,8 +511,10 @@ struct ContentView: View {
             EventEditorSheet(
                 day: store.selectedDay,
                 existingEvent: ev,
+                initialRecurrenceRule: store.eventRecurrenceRule(for: ev.id),
+                initialRecurrenceUntilMillis: store.eventRecurrenceUntilMillis(for: ev.id),
                 onDelete: { id in store.deleteLocalEvent(id: id) }
-            ) { id, title, notes, loc, start, end, allDay, colorHex, rem in
+            ) { id, title, notes, loc, start, end, allDay, colorHex, rem, rule, untilMs in
                 store.saveLocalEvent(
                     existingId: id,
                     title: title,
@@ -520,7 +524,9 @@ struct ContentView: View {
                     endDate: end,
                     isAllDay: allDay,
                     colorHex: colorHex,
-                    reminderMinutes: rem
+                    reminderMinutes: rem,
+                    recurrenceRule: rule,
+                    recurrenceUntilMillis: untilMs
                 )
             }
         }

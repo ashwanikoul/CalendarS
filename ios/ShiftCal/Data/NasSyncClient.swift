@@ -10,6 +10,8 @@ public struct LocalNasEvent: Identifiable, Codable, Hashable, Sendable {
     public var isAllDay: Bool
     public var colorHex: UInt32
     public var reminderMinutes: Int?
+    public var recurrenceRule: String?
+    public var recurrenceUntilMillis: Int64?
     public var updatedAt: Int64
     public var deleted: Bool
 
@@ -23,6 +25,8 @@ public struct LocalNasEvent: Identifiable, Codable, Hashable, Sendable {
         isAllDay: Bool = false,
         colorHex: UInt32 = 0xFF3B82F6,
         reminderMinutes: Int? = nil,
+        recurrenceRule: String? = nil,
+        recurrenceUntilMillis: Int64? = nil,
         updatedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         deleted: Bool = false
     ) {
@@ -35,6 +39,8 @@ public struct LocalNasEvent: Identifiable, Codable, Hashable, Sendable {
         self.isAllDay = isAllDay
         self.colorHex = colorHex
         self.reminderMinutes = reminderMinutes
+        self.recurrenceRule = recurrenceRule
+        self.recurrenceUntilMillis = recurrenceUntilMillis
         self.updatedAt = updatedAt
         self.deleted = deleted
     }
@@ -134,6 +140,8 @@ struct NasEventDto: Codable {
     let isAllDay: Bool
     let colorArgb: Int64
     let reminderMinutes: Int?
+    let recurrenceRule: String?
+    let recurrenceUntilMillis: Int64?
     let updatedAt: Int64
     let deleted: Bool
 }

@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.DaySchedule
+import com.shiftcal.app.domain.model.EventRecurrence
 import com.shiftcal.app.domain.model.PaintBrush
 import com.shiftcal.app.domain.model.SecondaryTag
 import com.shiftcal.app.domain.model.ShiftPreset
@@ -387,7 +388,7 @@ private fun MonthEventTab(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = event.title,
+            text = if (event.recurrenceRule != EventRecurrence.NONE) "↻ ${event.title}" else event.title,
             fontSize = 8.5.sp,
             lineHeight = 10.sp,
             textAlign = TextAlign.Center,

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.DeviceCalendar
+import com.shiftcal.app.domain.model.EventRecurrence
 import com.shiftcal.app.domain.model.SecondaryTag
 import com.shiftcal.app.domain.model.ShiftPreset
 import com.shiftcal.app.domain.model.ShiftScheduleMerger
@@ -407,6 +408,8 @@ fun EventEditorDialog(
         isAllDay: Boolean,
         colorArgb: Long,
         reminderMinutes: Int?,
+        recurrenceRule: EventRecurrence,
+        recurrenceUntilMillis: Long?,
     ) -> Unit,
 ) {
     val zone = ZoneId.systemDefault()
@@ -431,6 +434,14 @@ fun EventEditorDialog(
     var endMinute by remember { mutableIntStateOf(initEndMinute) }
     var reminderMinutes by remember { mutableStateOf<Int?>(existingEvent?.reminderMinutes ?: 15) }
     var colorArgb by remember { mutableLongStateOf(existingEvent?.colorArgb ?: ShiftPalette.options.first().argb) }
+    var recurrenceRule by remember { mutableStateOf(existingEvent?.recurrenceRule ?: EventRecurrence.NONE) }
+    // Duration presets for Repeat End: null = Forever, 3 = 3 months, 6 = 6 months, 12 = 1 year
+    var repeatMonthsLimit by remember {
+        mutableStateOf<Int?>(
+            if (existingEvent?.recurrenceUntilMillis == null) null else -1,
+        )
+    }
+    val existingUntilMillis = existingEvent?.recurrenceUntilMillis
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -467,6 +478,34 @@ fun EventEditorDialog(
                     }
                     TimeStepperRow("End", endMinute) { next ->
                         endMinute = next.coerceAtLeast(startMinute + 15)
+                    }
+                }
+                Text("Repeat", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EventRecurrence.entries.forEach { rule ->
+                        FilterChip(
+                            selected = recurrenceRule == rule,
+                            onClick = { recurrenceRule = rule },
+                            label = { Text(rule.label) },
+                        )
+                    }
+                }
+                if (recurrenceRule != EventRecurrence.NONE) {
+                    Text("Repeat Duration", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val durOptions = listOf<Pair<String, Int?>>(
+                            "Forever" to null,
+                            "3 mo" to 3,
+                            "6 mo" to 6,
+                            "1 yr" to 12,
+                        )
+                        durOptions.forEach { (label, months) ->
+                            FilterChip(
+                                selected = repeatMonthsLimit == months,
+                                onClick = { repeatMonthsLimit = months },
+                                label = { Text(label) },
+                            )
+                        }
                     }
                 }
                 Text("Reminder", style = MaterialTheme.typography.labelLarge)
@@ -516,6 +555,16 @@ fun EventEditorDialog(
                         effectiveDate.atTime(sTime).atZone(zone).toInstant().toEpochMilli() to
                             effectiveDate.atTime(eTime).atZone(zone).toInstant().toEpochMilli()
                     }
+                    val untilMs: Long? = when {
+                        recurrenceRule == EventRecurrence.NONE -> null
+                        repeatMonthsLimit == null -> null
+                        repeatMonthsLimit == -1 -> existingUntilMillis
+                        else -> effectiveDate.plusMonths(repeatMonthsLimit!!.toLong())
+                            .atTime(23, 59, 59)
+                            .atZone(ZoneOffset.UTC)
+                            .toInstant()
+                            .toEpochMilli()
+                    }
                     onSave(
                         existingEvent?.eventId,
                         title.trim(),
@@ -526,6 +575,8 @@ fun EventEditorDialog(
                         isAllDay,
                         colorArgb,
                         reminderMinutes,
+                        recurrenceRule,
+                        untilMs,
                     )
                 },
             ) {

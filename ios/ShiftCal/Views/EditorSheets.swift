@@ -269,8 +269,10 @@ struct SecondaryTagSheet: View {
 struct EventEditorSheet: View {
     let day: CalendarDay
     let existingEvent: CalendarEventItem?
+    let initialRecurrenceRule: String?
+    let initialRecurrenceUntilMillis: Int64?
     let onDelete: ((String) -> Void)?
-    let onSave: (String?, String, String, String, Date, Date, Bool, UInt32, Int?) -> Void
+    let onSave: (String?, String, String, String, Date, Date, Bool, UInt32, Int?, String?, Int64?) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -282,15 +284,21 @@ struct EventEditorSheet: View {
     @State private var endDate: Date
     @State private var colorHex: UInt32
     @State private var reminderMinutes: Int?
+    @State private var recurrenceRule: String
+    @State private var repeatDurationMonths: Int // 0 = Forever, 3/6/12 = months, -1 = keep existing
 
     init(
         day: CalendarDay,
         existingEvent: CalendarEventItem?,
+        initialRecurrenceRule: String? = nil,
+        initialRecurrenceUntilMillis: Int64? = nil,
         onDelete: ((String) -> Void)? = nil,
-        onSave: @escaping (String?, String, String, String, Date, Date, Bool, UInt32, Int?) -> Void
+        onSave: @escaping (String?, String, String, String, Date, Date, Bool, UInt32, Int?, String?, Int64?) -> Void
     ) {
         self.day = day
         self.existingEvent = existingEvent
+        self.initialRecurrenceRule = initialRecurrenceRule
+        self.initialRecurrenceUntilMillis = initialRecurrenceUntilMillis
         self.onDelete = onDelete
         self.onSave = onSave
 
@@ -303,7 +311,10 @@ struct EventEditorSheet: View {
             isOvernight: false
         )
 
-        _title = State(initialValue: existingEvent?.title ?? "")
+        let cleanTitle = existingEvent?.title.hasPrefix("↻ ") == true
+            ? String(existingEvent!.title.dropFirst(2))
+            : (existingEvent?.title ?? "")
+        _title = State(initialValue: cleanTitle)
         _location = State(initialValue: existingEvent?.location ?? "")
         _notes = State(initialValue: existingEvent?.notes ?? "")
         _isAllDay = State(initialValue: existingEvent?.isAllDay ?? false)
@@ -311,6 +322,8 @@ struct EventEditorSheet: View {
         _endDate = State(initialValue: existingEvent?.endDate ?? defaultRange.end)
         _colorHex = State(initialValue: existingEvent?.colorHex ?? ShiftPalette.options.first!.hex)
         _reminderMinutes = State(initialValue: existingEvent?.reminderMinutes ?? 15)
+        _recurrenceRule = State(initialValue: initialRecurrenceRule ?? "")
+        _repeatDurationMonths = State(initialValue: initialRecurrenceUntilMillis == nil ? 0 : -1)
     }
 
     var body: some View {
@@ -330,6 +343,21 @@ struct EventEditorSheet: View {
                                 }
                             }
                         DatePicker("Ends", selection: $endDate, in: startDate..., displayedComponents: [.date, .hourAndMinute])
+                    }
+                    Picker("Repeat", selection: $recurrenceRule) {
+                        Text("None").tag("")
+                        Text("Daily").tag("DAILY")
+                        Text("Weekly").tag("WEEKLY")
+                        Text("Monthly").tag("MONTHLY")
+                        Text("Yearly").tag("YEARLY")
+                    }
+                    if !recurrenceRule.isEmpty {
+                        Picker("Repeat Duration", selection: $repeatDurationMonths) {
+                            Text("Forever").tag(0)
+                            Text("3 months").tag(3)
+                            Text("6 months").tag(6)
+                            Text("1 year").tag(12)
+                        }
                     }
                     Picker("Reminder", selection: $reminderMinutes) {
                         Text("Off").tag(Int?.none)
@@ -369,6 +397,16 @@ struct EventEditorSheet: View {
                             finalStart = startDate
                             finalEnd = max(endDate, startDate.addingTimeInterval(900))
                         }
+                        let finalRule: String? = recurrenceRule.isEmpty ? nil : recurrenceRule
+                        let finalUntil: Int64?
+                        if finalRule == nil || repeatDurationMonths == 0 {
+                            finalUntil = nil
+                        } else if repeatDurationMonths == -1 {
+                            finalUntil = initialRecurrenceUntilMillis
+                        } else {
+                            let endLimit = Calendar.current.date(byAdding: .month, value: repeatDurationMonths, to: finalStart) ?? finalStart
+                            finalUntil = Int64(endLimit.timeIntervalSince1970 * 1000)
+                        }
                         onSave(
                             existingEvent?.id,
                             title.trimmingCharacters(in: .whitespaces),
@@ -378,7 +416,9 @@ struct EventEditorSheet: View {
                             finalEnd,
                             isAllDay,
                             colorHex,
-                            reminderMinutes
+                            reminderMinutes,
+                            finalRule,
+                            finalUntil
                         )
                         dismiss()
                     }

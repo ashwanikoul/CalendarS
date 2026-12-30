@@ -15,9 +15,11 @@ import com.shiftcal.app.data.nas.NasSyncClient
 import com.shiftcal.app.data.nas.NasSyncRequest
 import com.shiftcal.app.domain.model.AppPreferences
 import com.shiftcal.app.domain.model.DaySchedule
+import com.shiftcal.app.domain.model.EventRecurrence
 import com.shiftcal.app.domain.model.NasConnectionState
 import com.shiftcal.app.domain.model.NasSyncStatus
 import com.shiftcal.app.domain.model.PaintUndoEntry
+import com.shiftcal.app.domain.model.RecurrenceExpander
 import com.shiftcal.app.domain.model.SecondaryTag
 import com.shiftcal.app.domain.model.ShiftAssignment
 import com.shiftcal.app.domain.model.ShiftPreset
@@ -69,11 +71,12 @@ class ScheduleRepository(
             assignmentsFlow,
             eventsFlow,
         ) { presetList, assignmentList, localEvents ->
+            val expandedEvents = RecurrenceExpander.expand(localEvents, dates, zoneId)
             ShiftScheduleMerger.buildSchedules(
                 dates = dates,
                 presets = presetList,
                 assignments = assignmentList,
-                calendarEvents = localEvents,
+                calendarEvents = expandedEvents,
                 autoMatchEnabled = false,
                 zoneId = zoneId,
             )
@@ -91,11 +94,12 @@ class ScheduleRepository(
         val presetList = dao.getAllPresets().map { it.toDomain() }
         val assignmentList = dao.getAssignmentsInRange(minDate.toEpochDay(), maxDate.toEpochDay()).map { it.toDomain() }
         val localEvents = dao.getEventsInRange(startMillis, endMillis).map { it.toCalendarEvent() }
+        val expandedEvents = RecurrenceExpander.expand(localEvents, dates, zoneId)
         return ShiftScheduleMerger.buildSchedules(
             dates = dates,
             presets = presetList,
             assignments = assignmentList,
-            calendarEvents = localEvents,
+            calendarEvents = expandedEvents,
             autoMatchEnabled = false,
             zoneId = zoneId,
         )
@@ -358,19 +362,43 @@ class ScheduleRepository(
         isAllDay: Boolean,
         colorArgb: Long,
         reminderMinutes: Int?,
+        recurrenceRule: EventRecurrence = EventRecurrence.NONE,
+        recurrenceUntilMillis: Long? = null,
     ): Long {
         val existing = existingEventId?.let { dao.getEventById(it) }
+        // If editing an occurrence of an already-recurring series, keep its original series start date
+        val (finalStart, finalEnd) = if (existing != null && existing.recurrenceRule != null && recurrenceRule != EventRecurrence.NONE) {
+            val zone = ZoneId.systemDefault()
+            val origStartDate = if (existing.isAllDay) {
+                java.time.Instant.ofEpochMilli(existing.startMillis).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+            } else {
+                java.time.Instant.ofEpochMilli(existing.startMillis).atZone(zone).toLocalDate()
+            }
+            if (isAllDay) {
+                origStartDate.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() to
+                    origStartDate.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            } else {
+                val newTime = java.time.Instant.ofEpochMilli(startMillis).atZone(zone).toLocalTime()
+                val duration = (endMillis - startMillis).coerceAtLeast(15 * 60_000L)
+                val s = origStartDate.atTime(newTime).atZone(zone).toInstant().toEpochMilli()
+                s to (s + duration)
+            }
+        } else {
+            startMillis to endMillis
+        }
         val entity = LocalEventEntity(
             id = existing?.id ?: 0L,
             syncId = existing?.syncId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
             title = title.trim(),
             description = description.trim(),
             location = location.trim(),
-            startMillis = startMillis,
-            endMillis = endMillis,
+            startMillis = finalStart,
+            endMillis = finalEnd,
             isAllDay = isAllDay,
             colorArgb = colorArgb,
             reminderMinutes = reminderMinutes,
+            recurrenceRule = recurrenceRule.toWireValue(),
+            recurrenceUntilMillis = if (recurrenceRule == EventRecurrence.NONE) null else recurrenceUntilMillis,
             updatedAt = System.currentTimeMillis(),
             deleted = false,
         )
@@ -552,6 +580,8 @@ class ScheduleRepository(
                     isAllDay = it.isAllDay,
                     colorArgb = it.colorArgb,
                     reminderMinutes = it.reminderMinutes,
+                    recurrenceRule = it.recurrenceRule,
+                    recurrenceUntilMillis = it.recurrenceUntilMillis,
                     updatedAt = it.updatedAt,
                     deleted = it.deleted,
                 )
@@ -667,6 +697,8 @@ class ScheduleRepository(
                                 isAllDay = dto.isAllDay,
                                 colorArgb = dto.colorArgb,
                                 reminderMinutes = dto.reminderMinutes,
+                                recurrenceRule = dto.recurrenceRule,
+                                recurrenceUntilMillis = dto.recurrenceUntilMillis,
                                 updatedAt = dto.updatedAt,
                                 deleted = dto.deleted,
                             ),

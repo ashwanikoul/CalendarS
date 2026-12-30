@@ -94,11 +94,15 @@ interface ShiftCalDao {
     @Query("UPDATE secondary_tags SET deleted = 1, updatedAt = :updatedAt WHERE id = :id")
     suspend fun softDeleteSecondaryTag(id: Long, updatedAt: Long)
 
-    // Local / NAS Events (replaces Google Calendar dependency)
+    // Local / NAS Events (returns both in-window one-off events and active recurring series)
     @Query(
         """
         SELECT * FROM local_events
-        WHERE deleted = 0 AND endMillis >= :startMillis AND startMillis <= :endMillis
+        WHERE deleted = 0 AND (
+            (recurrenceRule IS NULL AND endMillis >= :startMillis AND startMillis <= :endMillis)
+            OR
+            (recurrenceRule IS NOT NULL AND startMillis <= :endMillis AND (recurrenceUntilMillis IS NULL OR recurrenceUntilMillis >= :startMillis))
+        )
         ORDER BY isAllDay DESC, startMillis ASC
         """,
     )
@@ -107,7 +111,11 @@ interface ShiftCalDao {
     @Query(
         """
         SELECT * FROM local_events
-        WHERE deleted = 0 AND endMillis >= :startMillis AND startMillis <= :endMillis
+        WHERE deleted = 0 AND (
+            (recurrenceRule IS NULL AND endMillis >= :startMillis AND startMillis <= :endMillis)
+            OR
+            (recurrenceRule IS NOT NULL AND startMillis <= :endMillis AND (recurrenceUntilMillis IS NULL OR recurrenceUntilMillis >= :startMillis))
+        )
         ORDER BY isAllDay DESC, startMillis ASC
         """,
     )
@@ -148,7 +156,7 @@ interface ShiftCalDao {
         SecondaryTagEntity::class,
         LocalEventEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class ShiftCalDatabase : RoomDatabase() {
@@ -157,6 +165,13 @@ abstract class ShiftCalDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: ShiftCalDatabase? = null
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE local_events ADD COLUMN recurrenceRule TEXT")
+                db.execSQL("ALTER TABLE local_events ADD COLUMN recurrenceUntilMillis INTEGER")
+            }
+        }
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -210,7 +225,7 @@ abstract class ShiftCalDatabase : RoomDatabase() {
                     ShiftCalDatabase::class.java,
                     "shiftcal.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

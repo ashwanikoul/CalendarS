@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.DaySchedule
+import com.shiftcal.app.domain.model.EventRecurrence
 import com.shiftcal.app.domain.model.SecondaryTag
 import com.shiftcal.app.domain.model.ShiftPreset
 import com.shiftcal.app.domain.model.ShiftTimeUtils
@@ -479,8 +480,13 @@ private fun ExpandedEventTabCard(
                         modifier = Modifier.size(12.dp),
                         tint = accentColor,
                     )
+                    val repeatSuffix = if (event.recurrenceRule != EventRecurrence.NONE) {
+                        " · ↻ ${event.recurrenceRule.label}"
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = "$timeText · ${event.calendarName}",
+                        text = "$timeText$repeatSuffix · ${event.calendarName}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
