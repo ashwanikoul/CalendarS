@@ -58,6 +58,16 @@ class ScheduleRepository(
     val nasSyncStatus: StateFlow<NasSyncStatus> = _nasSyncStatus.asStateFlow()
     private val googleRefreshTick = MutableStateFlow(0L)
 
+    /**
+     * Generates a monotonically increasing timestamp strictly newer than both
+     * the existing local entity and the last known NAS server time, preventing
+     * clock skew between Android and the NAS/Web App from rejecting valid edits/deletes.
+     */
+    private suspend fun nextSyncTimestamp(existingUpdatedAt: Long = 0L): Long {
+        val lastSync = preferencesRepository.currentPreferences().nasLastSyncAt
+        return maxOf(System.currentTimeMillis(), lastSync + 1L, existingUpdatedAt + 1L)
+    }
+
     val presets: Flow<List<ShiftPreset>> = dao.observePresets().map { list -> list.map { it.toDomain() } }
     val secondaryTags: Flow<List<SecondaryTag>> = dao.observeSecondaryTags().map { list -> list.map { it.toDomain() } }
     val recurringEvents: Flow<List<CalendarEvent>> =
@@ -230,7 +240,7 @@ class ScheduleRepository(
         val entity = ShiftPresetEntity.fromDomain(
             preset = preset,
             syncId = existing?.syncId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = nextSyncTimestamp(existing?.updatedAt ?: 0L),
             deleted = false,
         )
         val id = dao.upsertPreset(entity)
@@ -240,7 +250,8 @@ class ScheduleRepository(
     }
 
     suspend fun deletePreset(presetId: Long) {
-        val now = System.currentTimeMillis()
+        val existing = dao.getPresetById(presetId)
+        val now = nextSyncTimestamp(existing?.updatedAt ?: 0L)
         dao.detachPresetFromAssignments(presetId, now)
         dao.softDeletePreset(presetId, now)
         refreshPendingCount()
@@ -252,7 +263,7 @@ class ScheduleRepository(
         val entity = SecondaryTagEntity.fromDomain(
             tag = tag,
             syncId = existing?.syncId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = nextSyncTimestamp(existing?.updatedAt ?: 0L),
             deleted = false,
         )
         val id = dao.upsertSecondaryTag(entity)
@@ -262,7 +273,8 @@ class ScheduleRepository(
     }
 
     suspend fun deleteSecondaryTag(tag: SecondaryTag) {
-        dao.softDeleteSecondaryTag(tag.id, System.currentTimeMillis())
+        val existing = dao.getSecondaryTagById(tag.id)
+        dao.softDeleteSecondaryTag(tag.id, nextSyncTimestamp(existing?.updatedAt ?: 0L))
         refreshPendingCount()
         onScheduleMutated()
     }
@@ -298,11 +310,12 @@ class ScheduleRepository(
             reminderEnabled = preset.reminderEnabled,
             reminderMinutesBefore = preset.reminderMinutesBefore,
         )
+        val existingEntity = dao.getAssignmentForDate(date.toEpochDay())
         dao.upsertAssignment(
             ShiftAssignmentEntity.fromDomain(
                 assignment = updated,
                 presetSyncId = presetEntity?.syncId,
-                updatedAt = System.currentTimeMillis(),
+                updatedAt = nextSyncTimestamp(existingEntity?.updatedAt ?: 0L),
                 deleted = false,
             ),
         )
@@ -359,11 +372,12 @@ class ScheduleRepository(
             reminderEnabled = reminderEnabled,
             reminderMinutesBefore = reminderMinutesBefore,
         )
+        val existingEntity = dao.getAssignmentForDate(date.toEpochDay())
         dao.upsertAssignment(
             ShiftAssignmentEntity.fromDomain(
                 assignment = updated,
                 presetSyncId = null,
-                updatedAt = System.currentTimeMillis(),
+                updatedAt = nextSyncTimestamp(existingEntity?.updatedAt ?: 0L),
                 deleted = false,
             ),
         )
@@ -385,11 +399,12 @@ class ScheduleRepository(
             secondaryTagCode = shortCode.trim().take(3).uppercase(),
             secondaryTagColorArgb = colorArgb,
         )
+        val existingAny = dao.getAssignmentForDate(date.toEpochDay())
         dao.upsertAssignment(
             ShiftAssignmentEntity.fromDomain(
                 assignment = updated,
                 presetSyncId = existingEntity?.presetSyncId,
-                updatedAt = System.currentTimeMillis(),
+                updatedAt = nextSyncTimestamp(existingAny?.updatedAt ?: 0L),
                 deleted = false,
             ),
         )
@@ -407,14 +422,15 @@ class ScheduleRepository(
             secondaryTagCode = null,
             secondaryTagColorArgb = null,
         )
+        val ts = nextSyncTimestamp(existingEntity?.updatedAt ?: 0L)
         if (!updated.hasPrimaryShift && updated.notes.isBlank()) {
-            dao.softDeleteAssignmentForDate(date.toEpochDay(), System.currentTimeMillis())
+            dao.softDeleteAssignmentForDate(date.toEpochDay(), ts)
         } else {
             dao.upsertAssignment(
                 ShiftAssignmentEntity.fromDomain(
                     assignment = updated,
                     presetSyncId = existingEntity.presetSyncId,
-                    updatedAt = System.currentTimeMillis(),
+                    updatedAt = ts,
                     deleted = false,
                 ),
             )
@@ -428,6 +444,7 @@ class ScheduleRepository(
         val existingEntity = dao.getActiveAssignmentForDate(date.toEpochDay())
         val previous = existingEntity?.toDomain()
         deleteShiftFromGoogleIfPresent(previous?.providerEventId)
+        val ts = nextSyncTimestamp(existingEntity?.updatedAt ?: 0L)
         if (previous != null && previous.hasSecondaryTag) {
             val keepTagOnly = ShiftAssignment(
                 date = date,
@@ -440,12 +457,12 @@ class ScheduleRepository(
                 ShiftAssignmentEntity.fromDomain(
                     assignment = keepTagOnly,
                     presetSyncId = null,
-                    updatedAt = System.currentTimeMillis(),
+                    updatedAt = ts,
                     deleted = false,
                 ),
             )
         } else {
-            dao.softDeleteAssignmentForDate(date.toEpochDay(), System.currentTimeMillis())
+            dao.softDeleteAssignmentForDate(date.toEpochDay(), ts)
         }
         refreshPendingCount()
         onScheduleMutated()
@@ -542,7 +559,7 @@ class ScheduleRepository(
             reminderMinutes = reminderMinutes,
             recurrenceRule = recurrenceRule.toWireValue(),
             recurrenceUntilMillis = if (recurrenceRule == EventRecurrence.NONE) null else recurrenceUntilMillis,
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = nextSyncTimestamp(existing?.updatedAt ?: 0L),
             deleted = false,
         )
         val savedId = dao.upsertEvent(entity)
@@ -552,7 +569,8 @@ class ScheduleRepository(
     }
 
     suspend fun deleteLocalEvent(eventId: Long): Boolean {
-        dao.softDeleteEvent(eventId, System.currentTimeMillis())
+        val existing = dao.getEventById(eventId)
+        dao.softDeleteEvent(eventId, nextSyncTimestamp(existing?.updatedAt ?: 0L))
         refreshPendingCount()
         onScheduleMutated()
         return true
@@ -919,7 +937,7 @@ class ScheduleRepository(
                                 secondaryTagCode = dto.secondaryTagCode,
                                 secondaryTagColorArgb = dto.secondaryTagColorArgb,
                                 notes = dto.notes,
-                                providerEventId = null,
+                                providerEventId = existing?.providerEventId,
                                 reminderEnabled = dto.reminderEnabled,
                                 reminderMinutesBefore = dto.reminderMinutesBefore,
                                 updatedAt = dto.updatedAt,

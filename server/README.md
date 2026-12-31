@@ -3,7 +3,7 @@
 Host **CalendarS** privately on your own NAS (Synology, QNAP, TrueNAS SCALE, Unraid, Raspberry Pi, or any Linux Docker host) with **zero Google dependency**.
 
 - **Tiny footprint**: Python 3.12 Alpine image (~55 MB), zero external dependencies, single SQLite database (`/data/calendars.db` in WAL mode).
-- **Offline-first sync**: Your Android and iOS apps save everything locally and automatically sync two-way when your NAS is reachable on your local network (or over Tailscale / WireGuard / HTTPS reverse proxy).
+- **Offline-first sync**: Your Android app saves everything locally and automatically syncs two-way when your NAS is reachable on your local network (or over Tailscale / WireGuard / HTTPS reverse proxy).
 - **Built-in Web UI**: Manage shifts, paint days, and edit events from any browser at `http://<nas-ip>:8787`.
 - **Optional `.ics` feed**: Subscribe read-only from desktop calendar apps via `/api/calendar.ics?token=<your-token>`.
 
@@ -23,9 +23,9 @@ Host **CalendarS** privately on your own NAS (Synology, QNAP, TrueNAS SCALE, Unr
    ```
    http://<YOUR-NAS-IP>:8787
    ```
-4. Pair your Android / iOS **CalendarS** app:
-   - Open **CalendarS → Settings → NAS Sync**.
-   - Enter your **Server URL** (e.g. `http://192.168.1.50:8787` or `https://calendars.yourdomain.com`).
+4. Pair your Android **CalendarS** app:
+   - Open **CalendarS → NAS & Settings**.
+   - Enter your **LAN Server URL** (e.g. `http://192.168.1.50:8787`) and optional **Tailscale Server URL** (e.g. `http://ugreenology:8787`).
    - Enter your **Passphrase** and tap **Connect & Sync**.
    - That's it — your phone receives a persistent sync token and automatically syncs whenever your NAS is reachable, while staying 100% functional offline when you're away.
 

@@ -490,6 +490,9 @@ function todayEpochDay() {
   const n = new Date();
   return dateToEpochDay(n.getFullYear(), n.getMonth(), n.getDate());
 }
+function nextUpdatedAt(existing = null) {
+  return Math.max(Date.now(), (state.lastSyncAt || 0) + 1, ((existing && existing.updatedAt) || 0) + 1);
+}
 
 async function apiSync(changes = {}, { silent = true } = {}) {
   try {
@@ -927,7 +930,7 @@ async function onCellClick(ed) {
   if (state.paintMode) {
     if (!state.activeBrush) { openPresetsModal(); return; }
     const existing = state.assignments.get(ed);
-    const now = Date.now();
+    const now = nextUpdatedAt(existing);
     let updated;
     if (state.activeBrush.type === 'clear') {
       updated = { dateEpochDay: ed, presetSyncId: null, customName: null, notes: '', updatedAt: now, deleted: true };
@@ -1025,7 +1028,7 @@ window.assignPreset = async (ed, presetSyncId) => {
   const updated = {
     ...(existing && !existing.deleted ? existing : {}),
     dateEpochDay: ed, presetSyncId, customName: null, notes: (existing && !existing.deleted && existing.notes) || '',
-    updatedAt: Date.now(), deleted: false
+    updatedAt: nextUpdatedAt(existing), deleted: false
   };
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
@@ -1035,9 +1038,9 @@ window.clearShift = async (ed) => {
   const existing = state.assignments.get(ed);
   let updated;
   if (existing && !existing.deleted && existing.secondaryTagCode) {
-    updated = { ...existing, presetSyncId: null, customName: null, updatedAt: Date.now(), deleted: false };
+    updated = { ...existing, presetSyncId: null, customName: null, updatedAt: nextUpdatedAt(existing), deleted: false };
   } else {
-    updated = { dateEpochDay: ed, presetSyncId: null, notes: '', updatedAt: Date.now(), deleted: true };
+    updated = { dateEpochDay: ed, presetSyncId: null, notes: '', updatedAt: nextUpdatedAt(existing), deleted: true };
   }
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
@@ -1050,7 +1053,7 @@ window.assignTag = async (ed, tagSyncId) => {
   const updated = {
     ...(existing && !existing.deleted ? existing : { dateEpochDay: ed, notes: '' }),
     dateEpochDay: ed, secondaryTagName: tag.name, secondaryTagCode: tag.shortCode, secondaryTagColorArgb: tag.colorArgb,
-    updatedAt: Date.now(), deleted: false
+    updatedAt: nextUpdatedAt(existing), deleted: false
   };
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
@@ -1061,8 +1064,8 @@ window.clearTag = async (ed) => {
   if (!existing) return;
   const keepShift = Boolean(existing.presetSyncId || existing.customName);
   const updated = keepShift
-    ? { ...existing, secondaryTagName: null, secondaryTagCode: null, secondaryTagColorArgb: null, updatedAt: Date.now(), deleted: false }
-    : { dateEpochDay: ed, presetSyncId: null, notes: '', updatedAt: Date.now(), deleted: true };
+    ? { ...existing, secondaryTagName: null, secondaryTagCode: null, secondaryTagColorArgb: null, updatedAt: nextUpdatedAt(existing), deleted: false }
+    : { dateEpochDay: ed, presetSyncId: null, notes: '', updatedAt: nextUpdatedAt(existing), deleted: true };
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
   openDayModal(ed);
@@ -1070,17 +1073,19 @@ window.clearTag = async (ed) => {
 window.deleteEvent = async (syncId, ed) => {
   const ev = state.events.get(syncId);
   if (!ev) return;
-  const tomb = { ...ev, deleted: true, updatedAt: Date.now() };
+  const tomb = { ...ev, deleted: true, updatedAt: nextUpdatedAt(ev) };
   state.events.set(syncId, tomb);
-  await apiSync({ events: [tomb] });
+  const res = await apiSync({ events: [tomb] });
+  if (res) showToast(`Deleted "${ev.title}"`);
   openDayModal(ed);
 };
 window.deleteEventFromList = async (syncId) => {
   const ev = state.events.get(syncId);
   if (!ev) return;
-  const tomb = { ...ev, deleted: true, updatedAt: Date.now() };
+  const tomb = { ...ev, deleted: true, updatedAt: nextUpdatedAt(ev) };
   state.events.set(syncId, tomb);
-  await apiSync({ events: [tomb] });
+  const res = await apiSync({ events: [tomb] });
+  if (res) showToast(`Deleted "${ev.title}"`);
 };
 
 window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
@@ -1218,7 +1223,7 @@ window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
       colorArgb: chosenColor,
       reminderMinutes: existing?.reminderMinutes ?? 15,
       recurrenceRule, recurrenceUntilMillis,
-      updatedAt: Date.now(), deleted: false
+      updatedAt: nextUpdatedAt(existing), deleted: false
     };
     submitBtn.disabled = true;
     submitBtn.textContent = 'Saving to NAS...';
@@ -1317,7 +1322,7 @@ function openPresetsModal() {
       startMinute: startMin, endMinute: endMin, isAllDay: false,
       isOvernight: document.getElementById('pOvernight').checked || endMin <= startMin,
       reminderEnabled: true, reminderMinutesBefore: 60, sortOrder: presets.length,
-      updatedAt: Date.now(), deleted: false
+      updatedAt: nextUpdatedAt(), deleted: false
     };
     state.presets.set(p.syncId, p);
     await apiSync({ presets: [p] });
@@ -1327,7 +1332,7 @@ function openPresetsModal() {
     e.preventDefault();
     const name = document.getElementById('tName').value.trim();
     const code = (document.getElementById('tCode').value.trim() || name.slice(0,2)).slice(0,3).toUpperCase();
-    const t = { syncId: uuid(), name, shortCode: code, colorArgb: chosenTagColor, updatedAt: Date.now(), deleted: false };
+    const t = { syncId: uuid(), name, shortCode: code, colorArgb: chosenTagColor, updatedAt: nextUpdatedAt(), deleted: false };
     state.tags.set(t.syncId, t);
     await apiSync({ secondaryTags: [t] });
     openPresetsModal();
@@ -1337,7 +1342,7 @@ function openPresetsModal() {
 window.deletePreset = async (syncId) => {
   const p = state.presets.get(syncId);
   if (!p) return;
-  const tomb = { ...p, deleted: true, updatedAt: Date.now() };
+  const tomb = { ...p, deleted: true, updatedAt: nextUpdatedAt(p) };
   state.presets.set(syncId, tomb);
   await apiSync({ presets: [tomb] });
   openPresetsModal();
@@ -1345,7 +1350,7 @@ window.deletePreset = async (syncId) => {
 window.deleteTag = async (syncId) => {
   const t = state.tags.get(syncId);
   if (!t) return;
-  const tomb = { ...t, deleted: true, updatedAt: Date.now() };
+  const tomb = { ...t, deleted: true, updatedAt: nextUpdatedAt(t) };
   state.tags.set(syncId, tomb);
   await apiSync({ secondaryTags: [tomb] });
   openPresetsModal();
@@ -1356,7 +1361,7 @@ function openNasInfoModal() {
   const icsUrl = `${origin}/api/calendar.ics?token=${encodeURIComponent(state.token)}`;
   openModal(`
     <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">UI v2.4 · NAS v${esc(state.serverVersion || '?')}</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
-    <div class="field"><label>Server URL (enter in CalendarS Android / iOS Settings)</label><input readonly value="${esc(origin)}" onclick="this.select()" /></div>
+    <div class="field"><label>Server URL (enter in CalendarS Android Settings)</label><input readonly value="${esc(origin)}" onclick="this.select()" /></div>
     <div class="field"><label>Sync Token (or pair using your Passphrase)</label><input readonly value="${esc(state.token)}" onclick="this.select()" /></div>
     <div class="field"><label>Read-Only iCalendar (.ics) Feed URL (includes Recurring RRULEs)</label><input readonly value="${esc(icsUrl)}" onclick="this.select()" /></div>
     <div class="row">
