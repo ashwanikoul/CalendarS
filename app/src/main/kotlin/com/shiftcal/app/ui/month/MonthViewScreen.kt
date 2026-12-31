@@ -77,6 +77,7 @@ fun MonthGridView(
     onDateClick: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
     showMonthHeader: Boolean = true,
+    isCompact: Boolean = false,
 ) {
     val today = LocalDate.now()
     val dates = ShiftTimeUtils.monthGridDates(displayedMonth, weekStartDay)
@@ -93,22 +94,7 @@ fun MonthGridView(
             .fillMaxSize()
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        if (showMonthHeader) {
-            Text(
-                text = headerTitle,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 22.sp,
-                    lineHeight = 26.sp,
-                    letterSpacing = (-0.35).sp,
-                ),
-                fontWeight = FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
-            )
-        }
-
-        // Rounded card container (matches smooth card-to-card month paging)
+        // Rounded card container with centered Month title inside the top (matches new sketch UI)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -116,15 +102,34 @@ fun MonthGridView(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(
-                width = 0.75.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                width = 0.85.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
             ),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = 4.dp),
+                    .padding(bottom = 3.dp),
             ) {
+                if (showMonthHeader) {
+                    Text(
+                        text = headerTitle,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = if (isCompact) 19.sp else 22.sp,
+                            lineHeight = if (isCompact) 22.sp else 26.sp,
+                            letterSpacing = (-0.35).sp,
+                        ),
+                        fontWeight = FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = if (isCompact) 6.dp else 9.dp),
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                }
+
                 // Darker shaded weekday header strip with bigger crisp font
                 val isDark = LocalShiftCalDarkTheme.current
                 val weekdayHeaderBg = if (isDark) {
@@ -136,7 +141,7 @@ fun MonthGridView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(weekdayHeaderBg)
-                        .padding(horizontal = 6.dp, vertical = 9.dp),
+                        .padding(horizontal = 4.dp, vertical = if (isCompact) 6.dp else 9.dp),
                 ) {
                     orderedWeekDays.forEach { dow ->
                         val isWeekend = dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY
@@ -145,7 +150,7 @@ fun MonthGridView(
                             modifier = Modifier.weight(1f),
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 11.5.sp,
+                                fontSize = if (isCompact) 10.5.sp else 11.5.sp,
                                 letterSpacing = 0.4.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isWeekend) {
@@ -158,30 +163,36 @@ fun MonthGridView(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f))
 
-                // Full-height responsive month grid with subtle iOS row hairlines
+                // Full-height responsive month grid with crisp vertical & horizontal cell hairlines
+                val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 4.dp),
+                        .weight(1f),
                 ) {
                     weeks.forEachIndexed { rowIndex, week ->
                         if (rowIndex > 0) {
                             HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                thickness = 0.6.dp,
+                                color = gridLineColor,
                             )
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f)
-                                .padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                .weight(1f),
                         ) {
-                            week.forEach { date ->
+                            week.forEachIndexed { colIndex, date ->
+                                if (colIndex > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .width(0.6.dp)
+                                            .background(gridLineColor),
+                                    )
+                                }
                                 val isCurrentMonth = YearMonth.from(date) == displayedMonth
                                 val schedule = schedules[date] ?: DaySchedule(date = date)
                                 MonthDayCell(
@@ -191,6 +202,7 @@ fun MonthGridView(
                                     isToday = date == today,
                                     isSelected = date == selectedDate,
                                     isPaintMode = isPaintMode,
+                                    isCompact = isCompact,
                                     onClick = { onDateClick(date) },
                                     modifier = Modifier
                                         .weight(1f)
@@ -213,6 +225,7 @@ private fun MonthDayCell(
     isToday: Boolean,
     isSelected: Boolean,
     isPaintMode: Boolean,
+    isCompact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -227,36 +240,37 @@ private fun MonthDayCell(
     }
 
     val borderStroke: BorderStroke? = when {
-        isSelected && !isPaintMode -> BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
-        shift != null -> BorderStroke(0.5.dp, ShiftPalette.pastelCellBorder(shift.colorArgb, isDark).copy(alpha = 0.6f))
+        isSelected && !isPaintMode -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.9f))
+        shift != null -> BorderStroke(0.5.dp, ShiftPalette.pastelCellBorder(shift.colorArgb, isDark).copy(alpha = 0.55f))
         else -> null
     }
 
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(8.dp)
 
     Column(
         modifier = modifier
-            .alpha(if (isCurrentMonth) 1f else 0.38f)
+            .padding(1.5.dp)
+            .alpha(if (isCurrentMonth) 1f else 0.36f)
             .clip(shape)
             .background(cellBg)
             .then(if (borderStroke != null) Modifier.border(borderStroke, shape) else Modifier)
             .clickable(onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 4.dp),
+            .padding(horizontal = 2.dp, vertical = if (isCompact) 2.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isCompact) 1.5.dp else 3.dp),
     ) {
-        // 1. Bigger, centered date number (iOS-style circular badge for Today)
+        // 1. Bigger, centered date number (circular badge for Today)
         Box(
             modifier = Modifier
-                .size(26.dp)
+                .size(if (isCompact) 22.dp else 26.dp)
                 .clip(CircleShape)
                 .background(if (isToday) MaterialTheme.colorScheme.primary else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = date.dayOfMonth.toString(),
-                fontSize = 15.sp,
-                lineHeight = 16.sp,
+                fontSize = if (isCompact) 13.sp else 15.sp,
+                lineHeight = if (isCompact) 14.sp else 16.sp,
                 letterSpacing = (-0.2).sp,
                 textAlign = TextAlign.Center,
                 fontWeight = when {
@@ -288,10 +302,10 @@ private fun MonthDayCell(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(badgeBg)
-                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            .padding(horizontal = if (isCompact) 4.dp else 5.dp, vertical = 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (shift.isOvernight) {
+                        if (shift.isOvernight && !isCompact) {
                             Icon(
                                 imageVector = Icons.Default.NightsStay,
                                 contentDescription = "Overnight",
@@ -302,8 +316,8 @@ private fun MonthDayCell(
                         }
                         Text(
                             text = shift.shortCode,
-                            fontSize = 8.5.sp,
-                            lineHeight = 10.sp,
+                            fontSize = if (isCompact) 7.5.sp else 8.5.sp,
+                            lineHeight = 9.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = badgeFg,
                             maxLines = 1,
@@ -316,37 +330,41 @@ private fun MonthDayCell(
                     val tFg = ShiftPalette.readableOnColor(tBg)
                     Text(
                         text = tagCode,
-                        fontSize = 7.5.sp,
-                        lineHeight = 9.sp,
+                        fontSize = 7.sp,
+                        lineHeight = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = tFg,
                         maxLines = 1,
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(tBg)
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                            .padding(horizontal = 3.5.dp, vertical = 0.5.dp),
                     )
                 }
             }
         }
 
         // Subtle centered overnight continuation cue from yesterday
-        schedule.overnightSpilloverFromPreviousDay?.let { spill ->
-            Text(
-                text = "→${ShiftTimeUtils.formatMinute(spill.endMinute)}",
-                fontSize = 7.5.sp,
-                lineHeight = 9.sp,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
+        if (!isCompact) {
+            schedule.overnightSpilloverFromPreviousDay?.let { spill ->
+                Text(
+                    text = "→${ShiftTimeUtils.formatMinute(spill.endMinute)}",
+                    fontSize = 7.5.sp,
+                    lineHeight = 9.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                )
+            }
         }
 
-        // 3. Centered color-coded event pills stacked below the shift
+        // 3. Centered color-coded event pills (or sleek color bars in compact split-view mode!)
         val hasShiftRow = shift != null || !tagCode.isNullOrBlank()
-        val hasSpill = schedule.overnightSpilloverFromPreviousDay != null
+        val hasSpill = !isCompact && schedule.overnightSpilloverFromPreviousDay != null
         val maxTabs = when {
+            isCompact && hasShiftRow -> 2
+            isCompact -> 3
             hasShiftRow && hasSpill -> 3
             hasShiftRow || hasSpill -> 4
             else -> 5
@@ -355,10 +373,20 @@ private fun MonthDayCell(
         val overflowCount = (schedule.events.size - visibleEvents.size).coerceAtLeast(0)
 
         visibleEvents.forEach { event ->
-            MonthEventTab(event = event, isDark = isDark)
+            if (isCompact) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(ShiftPalette.eventPillBackground(event.colorArgb, isDark)),
+                )
+            } else {
+                MonthEventTab(event = event, isDark = isDark)
+            }
         }
 
-        if (overflowCount > 0) {
+        if (overflowCount > 0 && !isCompact) {
             Text(
                 text = "+$overflowCount",
                 fontSize = 8.5.sp,

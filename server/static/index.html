@@ -157,11 +157,56 @@
     position: absolute; inset: 0; z-index: 1; pointer-events: none; will-change: transform;
     box-shadow: 0 12px 32px rgba(0,0,0,0.22);
   }
-  .peek-month-banner {
-    font-family: var(--mono); font-size: 16px; font-weight: 500; letter-spacing: -0.02em;
-    padding: 9px 14px 7px; border-bottom: 1px solid var(--border);
-    background: var(--surface); color: var(--primary);
+  .peek-month-banner, .card-month-header {
+    font-family: var(--mono); font-size: 21px; font-weight: 400; letter-spacing: -0.02em;
+    padding: 10px 14px 8px; border-bottom: 1px solid var(--border);
+    background: var(--surface); color: var(--text); text-align: center;
   }
+  .cell.selected-day {
+    border-color: var(--primary) !important;
+    box-shadow: inset 0 0 0 1px var(--primary);
+  }
+  .agenda-panel {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; overflow: hidden; display: flex; flex-direction: column;
+    max-height: 340px; animation: slideUpAgenda .22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes slideUpAgenda {
+    from { opacity: 0; transform: translateY(18px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .agenda-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px 6px; border-bottom: 1px solid var(--border); gap: 8px;
+  }
+  .agenda-list {
+    overflow-y: auto; padding: 6px 14px; display: flex; flex-direction: column; gap: 2px; flex: 1;
+  }
+  .agenda-row {
+    display: flex; align-items: center; gap: 10px; padding: 8px 4px;
+    border-radius: 10px; cursor: pointer;
+  }
+  .agenda-row:hover { background: var(--surface-2); }
+  .agenda-time { width: 48px; font-size: 12.5px; color: var(--muted); flex-shrink: 0; font-family: var(--mono); }
+  .agenda-bar { width: 4px; height: 32px; border-radius: 999px; flex-shrink: 0; }
+  .agenda-add-bar {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+    border-top: 1px solid var(--border); background: var(--surface);
+  }
+  .agenda-add-pill {
+    flex: 1; text-align: left; padding: 11px 16px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    color: var(--muted); font-size: 13.5px;
+  }
+  .agenda-add-pill:hover { border-color: var(--primary); color: var(--text); }
+  .agenda-fab {
+    width: 44px; height: 44px; border-radius: 999px; flex-shrink: 0;
+    background: var(--surface-2); border: 1px solid var(--border);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.22); font-size: 24px; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center; color: var(--text);
+  }
+  .agenda-fab:hover { border-color: var(--primary); }
+  .grid.compact { grid-auto-rows: minmax(68px, 1fr); }
   .weekdays {
     display: grid; grid-template-columns: repeat(7, 1fr);
     background: var(--weekday-bg); border-bottom: 1px solid var(--border);
@@ -330,7 +375,7 @@
         <span class="today-dot">·</span>
         <span class="today-date" id="todayDate"></span>
       </div>
-      <span class="ver-badge" id="verBadge">v2.4</span>
+      <span class="ver-badge" id="verBadge">v2.6</span>
     </div>
     <div class="header-actions">
       <button class="icon-btn" id="newEventTopBtn">+ Event</button>
@@ -344,17 +389,8 @@
 
   <div id="serverWarnBanner" class="warn-banner hidden"></div>
 
-  <div class="glass-switcher-wrap">
-    <div class="glass-switcher" id="viewSwitcher">
-      <button class="glass-tab active" data-mode="month">Month</button>
-      <button class="glass-tab" data-mode="week">Week</button>
-      <button class="glass-tab" data-mode="day">Day</button>
-      <button class="glass-tab" data-mode="recurring">↻ Recurring <span class="badge-count" id="recCountBadge">0</span></button>
-    </div>
-  </div>
-
   <main>
-    <div class="period-bar" id="periodBar">
+    <div class="period-bar hidden" id="periodBar">
       <h2 class="month-title" id="monthTitle"></h2>
       <div class="nav-pills">
         <button class="icon-btn" id="prevBtn">← Prev</button>
@@ -368,7 +404,18 @@
       <div class="card pager-card" id="mainCard"></div>
       <div class="card pager-peek hidden" id="peekCard"></div>
     </div>
+
+    <div id="dayAgendaPanel" class="agenda-panel hidden"></div>
   </main>
+
+  <div class="glass-switcher-wrap" id="glassSwitcherWrap">
+    <div class="glass-switcher" id="viewSwitcher">
+      <button class="glass-tab active" data-mode="month">Month</button>
+      <button class="glass-tab" data-mode="week">Week</button>
+      <button class="glass-tab" data-mode="day">Day</button>
+      <button class="glass-tab" data-mode="recurring">↻ Recurring <span class="badge-count" id="recCountBadge">0</span></button>
+    </div>
+  </div>
 
   <footer class="bottom-nav" id="bottomNav">
     <button class="icon-btn" id="bottomPrevBtn">‹</button>
@@ -394,6 +441,8 @@ const state = {
   viewYear: nowInit.getFullYear(),
   viewMonth: nowInit.getMonth(),
   selectedEpochDay: Math.floor(Date.UTC(nowInit.getFullYear(), nowInit.getMonth(), nowInit.getDate()) / 86400000),
+  agendaOpen: false,
+  agendaShiftPickerOpen: false,
   paintMode: false,
   activeBrush: null, // { type: 'preset', id } | { type: 'tag', id } | { type: 'clear' }
   presets: new Map(),
@@ -466,7 +515,7 @@ function versionSupportsRecurrence(ver) {
 function updateServerVersionUi(ver) {
   if (ver) state.serverVersion = String(ver);
   const badge = document.getElementById('verBadge');
-  if (badge) badge.textContent = state.serverVersion ? `UI v2.4 · NAS v${state.serverVersion}` : 'UI v2.4';
+  if (badge) badge.textContent = state.serverVersion ? `UI v2.6 · NAS v${state.serverVersion}` : 'UI v2.6';
   const warn = document.getElementById('serverWarnBanner');
   if (!warn) return;
   if (state.serverVersion && !versionSupportsRecurrence(state.serverVersion)) {
@@ -636,8 +685,11 @@ function renderAll() {
   const paintBtn = document.getElementById('paintToggleBtn');
   paintBtn.classList.toggle('active', state.paintMode && state.viewMode === 'month');
   paintBtn.classList.toggle('hidden', state.viewMode !== 'month');
-  document.getElementById('periodBar').classList.toggle('hidden', state.viewMode === 'recurring');
-  document.getElementById('bottomNav').classList.toggle('hidden', state.viewMode === 'recurring');
+  const showLowerAgenda = state.viewMode === 'month' && state.agendaOpen && !state.paintMode;
+  // Month view puts centered Month title inside the card; Week/Day use periodBar
+  document.getElementById('periodBar').classList.toggle('hidden', state.viewMode === 'month' || state.viewMode === 'recurring');
+  document.getElementById('glassSwitcherWrap').classList.toggle('hidden', showLowerAgenda);
+  document.getElementById('bottomNav').classList.toggle('hidden', state.viewMode === 'recurring' || showLowerAgenda);
 
   renderPaintBar();
 
@@ -649,6 +701,8 @@ function renderAll() {
   else if (state.viewMode === 'week') renderWeekView();
   else if (state.viewMode === 'day') renderDayView();
   else renderRecurringView();
+
+  renderDayAgendaPanel();
 }
 
 function renderPaintBar() {
@@ -688,13 +742,18 @@ function offsetYearMonth(year, month0, delta) {
   return { y, m0: m };
 }
 
-function buildMonthCardInnerHtml(year, month0, showBanner = false) {
+function buildMonthCardInnerHtml(year, month0, showBanner = true) {
   const firstDow = (new Date(year, month0, 1).getDay() + 6) % 7;
   const daysInMonth = new Date(year, month0 + 1, 0).getDate();
   const totalCells = firstDow + daysInMonth > 35 ? 42 : 35;
   const firstEpoch = dateToEpochDay(year, month0, 1) - firstDow;
   const todayEd = todayEpochDay();
-  const bannerLabel = new Date(year, month0, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const nowYear = new Date().getFullYear();
+  const mDate = new Date(year, month0, 1);
+  const bannerLabel = year === nowYear
+    ? mDate.toLocaleDateString(undefined, { month: 'long' })
+    : mDate.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  const isCompact = state.viewMode === 'month' && state.agendaOpen && !state.paintMode;
 
   let cellsHtml = '';
   for (let i = 0; i < totalCells; i++) {
@@ -711,7 +770,8 @@ function buildMonthCardInnerHtml(year, month0, showBanner = false) {
     if (shift) {
       styleAttr = ` style="background:${argbToRgba(shift.color, state.theme === 'dark' ? 0.20 : 0.16)};border-color:${argbToRgba(shift.color, 0.42)}"`;
     }
-    const cls = 'cell' + (inMonth ? '' : ' outside') + (ed === todayEd ? ' today' : '');
+    const isSel = isCompact && ed === state.selectedEpochDay;
+    const cls = 'cell' + (inMonth ? '' : ' outside') + (ed === todayEd ? ' today' : '') + (isSel ? ' selected-day' : '');
     let inner = `<div class="date-num">${d}</div>`;
     if (shift || resolved?.tagCode) {
       inner += `<div class="pill-row">`;
@@ -724,22 +784,23 @@ function buildMonthCardInnerHtml(year, month0, showBanner = false) {
       }
       inner += `</div>`;
     }
-    if (spill) inner += `<div class="spill">→${fmtMin(spill.endMinute)}</div>`;
-    evs.slice(0, 4).forEach(ev => {
+    if (spill && !isCompact) inner += `<div class="spill">→${fmtMin(spill.endMinute)}</div>`;
+    const maxEv = isCompact ? 2 : 4;
+    evs.slice(0, maxEv).forEach(ev => {
       const prefix = ev.recurrenceRule ? '↻ ' : '';
       inner += `<div class="event-pill" style="background:${argbToHex(ev.colorArgb)};color:${readableText(ev.colorArgb)}">${prefix}${esc(ev.title)}</div>`;
     });
-    if (evs.length > 4) inner += `<div class="spill">+${evs.length - 4}</div>`;
+    if (evs.length > maxEv) inner += `<div class="spill">+${evs.length - maxEv}</div>`;
     cellsHtml += `<div class="${cls}" data-ed="${ed}"${styleAttr}>${inner}</div>`;
   }
 
   return `
-    ${showBanner ? `<div class="peek-month-banner">${esc(bannerLabel)}</div>` : ''}
+    ${showBanner ? `<div class="card-month-header">${esc(bannerLabel)}</div>` : ''}
     <div class="weekdays">
       <div>MON</div><div>TUE</div><div>WED</div><div>THU</div><div>FRI</div>
       <div class="wknd">SAT</div><div class="wknd">SUN</div>
     </div>
-    <div class="grid">${cellsHtml}</div>
+    <div class="grid${isCompact ? ' compact' : ''}">${cellsHtml}</div>
   `;
 }
 
@@ -752,7 +813,7 @@ function renderMonthView() {
   document.getElementById('bottomPeriodTitle').textContent = mDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 
   const card = document.getElementById('mainCard');
-  card.innerHTML = buildMonthCardInnerHtml(state.viewYear, state.viewMonth, false);
+  card.innerHTML = buildMonthCardInnerHtml(state.viewYear, state.viewMonth, true);
   card.querySelectorAll('.cell[data-ed]').forEach(cell => {
     cell.onclick = () => {
       if (Date.now() < pager.suppressClickUntil) return;
@@ -760,6 +821,119 @@ function renderMonthView() {
     };
   });
 }
+
+function renderDayAgendaPanel() {
+  const panel = document.getElementById('dayAgendaPanel');
+  const show = state.viewMode === 'month' && state.agendaOpen && !state.paintMode;
+  panel.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  const ed = state.selectedEpochDay;
+  const { y, m0, d } = epochDayToDate(ed);
+  const dt = new Date(y, m0, d);
+  const shortDate = dt.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const weekday = dt.toLocaleDateString(undefined, { weekday: 'long' });
+  const addLabel = dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const presets = activePresets();
+  const tags = activeTags();
+  const resolved = resolveShift(ed);
+  const shift = resolved?.shift || null;
+  const prevShift = resolveShift(ed - 1)?.shift || null;
+  const spill = prevShift && !prevShift.isAllDay && prevShift.isOvernight ? prevShift : null;
+  const curAssign = state.assignments.get(ed);
+  const evs = eventsForEpochDay(ed);
+
+  let rowsHtml = '';
+  if (spill) {
+    rowsHtml += `
+      <div class="agenda-row" onclick="toggleAgendaShiftPicker()">
+        <div class="agenda-time">→${fmtMin(spill.endMinute)}</div>
+        <div class="agenda-bar" style="background:${argbToHex(spill.color)}"></div>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:600;font-size:14.5px">${esc(spill.title)} (overnight)</div>
+          <div style="font-size:12px;color:var(--muted)">Continues 00:00 – ${fmtMin(spill.endMinute)}</div>
+        </div>
+      </div>
+    `;
+  }
+  if (shift) {
+    rowsHtml += `
+      <div class="agenda-row" onclick="toggleAgendaShiftPicker()">
+        <div class="agenda-time">${shift.isAllDay ? 'All day' : fmtMin(shift.startMinute)}</div>
+        <div class="agenda-bar" style="background:${argbToHex(shift.color)}"></div>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:600;font-size:14.5px">${esc(shift.title)}</div>
+          <div style="font-size:12px;color:var(--muted)">${shift.isAllDay ? 'All day' : fmtMin(shift.startMinute) + ' – ' + fmtMin(shift.endMinute)}${resolved.tagName ? ' · ' + esc(resolved.tagName) : ''}${resolved.notes ? ' · ' + esc(resolved.notes) : ''}</div>
+        </div>
+        <span class="shift-pill" style="background:${argbToHex(shift.color)};color:${readableText(shift.color)}">${shift.isOvernight ? '☾ ' : ''}${esc(shift.code)}</span>
+      </div>
+    `;
+  }
+  evs.forEach(ev => {
+    const startStr = ev.isAllDay ? 'All day' : new Date(ev.startMillis).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const rangeStr = ev.isAllDay ? 'All day' : startStr + ' – ' + new Date(ev.endMillis).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    rowsHtml += `
+      <div class="agenda-row" onclick="openEventModal(${ed}, '${ev.syncId}')">
+        <div class="agenda-time">${startStr}</div>
+        <div class="agenda-bar" style="background:${argbToHex(ev.colorArgb)}"></div>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:600;font-size:14.5px">${esc(ev.title)}${ev.recurrenceRule ? ` <span class="rec-badge" style="margin-left:4px">↻ ${recurrenceLabel(ev.recurrenceRule)}</span>` : ''}</div>
+          <div style="font-size:12px;color:var(--muted)">${rangeStr}${ev.location ? ' · ' + esc(ev.location) : ''}</div>
+        </div>
+        <button class="btn btn-danger" style="padding:5px 9px;font-size:11.5px" onclick="event.stopPropagation();deleteEvent('${ev.syncId}', ${ed})">Delete</button>
+      </div>
+    `;
+  });
+  if (!spill && !shift && evs.length === 0) {
+    rowsHtml = `<div style="padding:10px 4px;font-size:13.5px;color:var(--muted)">No shift or events scheduled.</div>`;
+  }
+
+  const shiftPickerHtml = state.agendaShiftPickerOpen ? `
+    <div style="padding:8px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px">
+      <div class="pill-group">
+        ${presets.map(p => `
+          <button class="chip ${curAssign && !curAssign.deleted && curAssign.presetSyncId === p.syncId ? 'selected' : ''}" onclick="assignPreset(${ed}, '${p.syncId}')">
+            <span class="dot" style="background:${argbToHex(p.colorArgb)}"></span>${esc(p.shortCode)} · ${esc(p.name)}
+          </button>`).join('') || '<span style="font-size:12px;color:var(--muted)">Create a shift preset via Shifts &amp; Tags.</span>'}
+        ${shift ? `<button class="chip" style="color:var(--danger)" onclick="clearShift(${ed})">Clear Shift</button>` : ''}
+      </div>
+      ${tags.length ? `<div class="pill-group">
+        ${tags.map(t => `<button class="chip ${resolved?.tagCode === t.shortCode ? 'selected' : ''}" onclick="assignTag(${ed}, '${t.syncId}')"><span class="dot" style="background:${argbToHex(t.colorArgb)}"></span>${esc(t.shortCode)}</button>`).join('')}
+        ${resolved?.tagCode ? `<button class="chip" style="color:var(--danger)" onclick="clearTag(${ed})">Clear Tag</button>` : ''}
+      </div>` : ''}
+    </div>
+  ` : '';
+
+  panel.innerHTML = `
+    <div class="agenda-head">
+      <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)">
+        <strong style="color:var(--text)">${esc(shortDate)}</strong>
+        <span style="opacity:.5">|</span>
+        <span>${esc(weekday)}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button class="chip ${state.agendaShiftPickerOpen ? 'selected' : ''}" style="padding:4px 10px;font-size:12px" onclick="toggleAgendaShiftPicker()">${shift ? esc(shift.code) : '+ Shift'}</button>
+        <button class="icon-btn" style="height:28px;padding:0 10px;font-size:12px" onclick="closeDayAgenda()">✕</button>
+      </div>
+    </div>
+    ${shiftPickerHtml}
+    <div class="agenda-list">${rowsHtml}</div>
+    <div class="agenda-add-bar">
+      <button class="agenda-add-pill" onclick="openEventModal(${ed})">Add event on ${esc(addLabel)}</button>
+      <button class="agenda-fab" onclick="openEventModal(${ed})" title="Add event">+</button>
+    </div>
+  `;
+}
+
+window.toggleAgendaShiftPicker = () => {
+  state.agendaShiftPickerOpen = !state.agendaShiftPickerOpen;
+  renderDayAgendaPanel();
+};
+window.closeDayAgenda = () => {
+  state.agendaOpen = false;
+  state.agendaShiftPickerOpen = false;
+  renderAll();
+};
 
 function buildTimelineColumnsHtml(days, isSingleDay) {
   const hourH = 52;
@@ -956,7 +1130,11 @@ async function onCellClick(ed) {
     renderAll();
     await apiSync({ assignments: [updated] });
   } else {
-    openDayModal(ed);
+    const sameOpen = state.agendaOpen && state.selectedEpochDay === ed;
+    state.selectedEpochDay = ed;
+    state.agendaOpen = !sameOpen;
+    if (!state.agendaOpen) state.agendaShiftPickerOpen = false;
+    renderAll();
   }
 }
 
@@ -1032,7 +1210,8 @@ window.assignPreset = async (ed, presetSyncId) => {
   };
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
-  openDayModal(ed);
+  if (state.viewMode === 'month' && state.agendaOpen) { state.agendaShiftPickerOpen = false; renderAll(); }
+  else openDayModal(ed);
 };
 window.clearShift = async (ed) => {
   const existing = state.assignments.get(ed);
@@ -1044,7 +1223,8 @@ window.clearShift = async (ed) => {
   }
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
-  openDayModal(ed);
+  if (state.viewMode === 'month' && state.agendaOpen) { state.agendaShiftPickerOpen = false; renderAll(); }
+  else openDayModal(ed);
 };
 window.assignTag = async (ed, tagSyncId) => {
   const tag = state.tags.get(tagSyncId);
@@ -1057,7 +1237,8 @@ window.assignTag = async (ed, tagSyncId) => {
   };
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
-  openDayModal(ed);
+  if (state.viewMode === 'month' && state.agendaOpen) renderAll();
+  else openDayModal(ed);
 };
 window.clearTag = async (ed) => {
   const existing = state.assignments.get(ed);
@@ -1068,7 +1249,8 @@ window.clearTag = async (ed) => {
     : { dateEpochDay: ed, presetSyncId: null, notes: '', updatedAt: nextUpdatedAt(existing), deleted: true };
   state.assignments.set(ed, updated);
   await apiSync({ assignments: [updated] });
-  openDayModal(ed);
+  if (state.viewMode === 'month' && state.agendaOpen) renderAll();
+  else openDayModal(ed);
 };
 window.deleteEvent = async (syncId, ed) => {
   const ev = state.events.get(syncId);
@@ -1077,7 +1259,8 @@ window.deleteEvent = async (syncId, ed) => {
   state.events.set(syncId, tomb);
   const res = await apiSync({ events: [tomb] });
   if (res) showToast(`Deleted "${ev.title}"`);
-  openDayModal(ed);
+  if (state.viewMode === 'month' && state.agendaOpen) renderAll();
+  else openDayModal(ed);
 };
 window.deleteEventFromList = async (syncId) => {
   const ev = state.events.get(syncId);
@@ -1100,7 +1283,7 @@ window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
   openModal(`
     <div class="row">
       <h2>${existing ? 'Edit Event' : 'New Event'}</h2>
-      <button class="icon-btn" onclick="${state.viewMode === 'recurring' ? 'closeModal()' : `openDayModal(${ed})`}">Back</button>
+      <button class="icon-btn" onclick="${(state.viewMode === 'recurring' || state.viewMode === 'month') ? 'closeModal()' : `openDayModal(${ed})`}">Close</button>
     </div>
     <form id="evForm" class="col" style="gap:11px">
       <div class="field"><label>Title</label><input id="evTitle" required value="${esc(existing?.title || '')}" placeholder="Gym, Pay Rent, Dentist, Standup..." /></div>
@@ -1241,8 +1424,12 @@ window.openEventModal = (ed, editSyncId = null, defaultRule = '') => {
       return;
     }
     showToast(recurrenceRule ? `Saved "${ev.title}" (↻ ${recurrenceLabel(recurrenceRule)})` : `Saved "${ev.title}"`);
-    if (state.viewMode === 'recurring') closeModal();
-    else openDayModal(dateToEpochDay(y, m0, d));
+    if (state.viewMode === 'recurring' || state.viewMode === 'month') {
+      closeModal();
+      renderAll();
+    } else {
+      openDayModal(dateToEpochDay(y, m0, d));
+    }
   };
 };
 
@@ -1360,7 +1547,7 @@ function openNasInfoModal() {
   const origin = window.location.origin;
   const icsUrl = `${origin}/api/calendar.ics?token=${encodeURIComponent(state.token)}`;
   openModal(`
-    <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">UI v2.4 · NAS v${esc(state.serverVersion || '?')}</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
+    <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">UI v2.6 · NAS v${esc(state.serverVersion || '?')}</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
     <div class="field"><label>Server URL (enter in CalendarS Android Settings)</label><input readonly value="${esc(origin)}" onclick="this.select()" /></div>
     <div class="field"><label>Sync Token (or pair using your Passphrase)</label><input readonly value="${esc(state.token)}" onclick="this.select()" /></div>
     <div class="field"><label>Read-Only iCalendar (.ics) Feed URL (includes Recurring RRULEs)</label><input readonly value="${esc(icsUrl)}" onclick="this.select()" /></div>
@@ -1728,7 +1915,11 @@ document.getElementById('jumpToday').onclick = () => {
   renderAll();
 };
 document.getElementById('newEventTopBtn').onclick = () => openEventModal(state.selectedEpochDay);
-document.getElementById('paintToggleBtn').onclick = () => { state.paintMode = !state.paintMode; renderAll(); };
+document.getElementById('paintToggleBtn').onclick = () => {
+  state.paintMode = !state.paintMode;
+  if (state.paintMode) { state.agendaOpen = false; state.agendaShiftPickerOpen = false; }
+  renderAll();
+};
 document.getElementById('presetsBtn').onclick = () => openPresetsModal();
 document.getElementById('syncBtn').onclick = () => apiSync({}, { silent: false });
 document.getElementById('themeBtn').onclick = () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyTheme(); renderAll(); };

@@ -1,13 +1,17 @@
 package com.shiftcal.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -82,6 +86,7 @@ import com.shiftcal.app.ui.editor.CustomShiftDialog
 import com.shiftcal.app.ui.editor.EventEditorDialog
 import com.shiftcal.app.ui.editor.SecondaryTagDialog
 import com.shiftcal.app.ui.editor.ShiftPresetEditorDialog
+import com.shiftcal.app.ui.month.DayAgendaPanel
 import com.shiftcal.app.ui.month.DayDetailSheet
 import com.shiftcal.app.ui.month.MonthGridView
 import com.shiftcal.app.ui.month.ShiftPaintBar
@@ -239,137 +244,16 @@ fun ShiftCalApp(
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    // Apple Liquid Glass Capsule View Mode Switcher (Month | Week | Day)
-                    val isDark = LocalShiftCalDarkTheme.current
-                    val modes = CalendarViewMode.entries
-                    val selectedIndex = modes.indexOf(state.viewMode).coerceAtLeast(0)
-                    val trackBrush = if (isDark) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.11f),
-                                Color.White.copy(alpha = 0.05f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
-                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.62f),
-                            ),
-                        )
-                    }
-                    val trackBorder = if (isDark) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.06f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.85f),
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                            ),
-                        )
-                    }
-                    val activePillBrush = if (isDark) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.12f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.96f),
-                                Color.White.copy(alpha = 0.76f),
-                            ),
-                        )
-                    }
-                    val activePillBorder = if (isDark) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.40f),
-                                Color.White.copy(alpha = 0.10f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White,
-                                Color.Black.copy(alpha = 0.08f),
-                            ),
-                        )
-                    }
+                    val showLowerAgenda = state.viewMode == CalendarViewMode.MONTH &&
+                        state.isDaySheetOpen &&
+                        !state.isPaintMode
 
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .height(42.dp)
-                            .clip(CircleShape)
-                            .background(trackBrush)
-                            .border(width = 0.85.dp, brush = trackBorder, shape = CircleShape)
-                            .padding(4.dp),
-                    ) {
-                        val segmentWidth = maxWidth / modes.size
-                        val pillOffset by animateDpAsState(
-                            targetValue = segmentWidth * selectedIndex,
-                            animationSpec = spring(
-                                dampingRatio = 0.82f,
-                                stiffness = 420f,
-                            ),
-                            label = "glassPillOffset",
-                        )
-
-                        // Sliding frosted Liquid Glass capsule
-                        Box(
-                            modifier = Modifier
-                                .offset(x = pillOffset)
-                                .width(segmentWidth)
-                                .fillMaxHeight()
-                                .clip(CircleShape)
-                                .background(activePillBrush)
-                                .border(width = 0.85.dp, brush = activePillBorder, shape = CircleShape),
-                        )
-
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            modes.forEach { mode ->
-                                val isSelected = state.viewMode == mode
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) { viewModel.setViewMode(mode) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = when (mode) {
-                                            CalendarViewMode.MONTH -> "Month"
-                                            CalendarViewMode.WEEK -> "Week"
-                                            CalendarViewMode.DAY -> "Day"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                                        },
-                                    )
-                                }
-                            }
-                        }
+                    BackHandler(enabled = showLowerAgenda) {
+                        viewModel.closeDaySheet()
                     }
 
                     // Blank-start setup banner when user hasn't created presets or paired NAS yet
-                    if (!state.isPaintMode && !state.preferences.onboardingDismissed && (state.presets.isEmpty() || !state.preferences.isNasConfigured)) {
+                    if (!state.isPaintMode && !showLowerAgenda && !state.preferences.onboardingDismissed && (state.presets.isEmpty() || !state.preferences.isNasConfigured)) {
                         BlankStartSetupBanner(
                             hasPresets = state.presets.isNotEmpty(),
                             isNasConfigured = state.preferences.isNasConfigured,
@@ -466,32 +350,73 @@ fun ShiftCalApp(
                                         }
                                     }
 
-                                    VerticalPager(
-                                        state = monthPagerState,
-                                        beyondViewportPageCount = 1,
-                                        pageSpacing = 12.dp,
-                                        flingBehavior = PagerDefaults.flingBehavior(
-                                            state = monthPagerState,
-                                            snapPositionalThreshold = 0.22f,
-                                            snapAnimationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow,
+                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                        val agendaTargetHeight = if (showLowerAgenda) (maxHeight * 0.38f).coerceIn(220.dp, 320.dp) else 0.dp
+                                        val animatedAgendaHeight by animateDpAsState(
+                                            targetValue = agendaTargetHeight,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.86f,
+                                                stiffness = 380f,
                                             ),
-                                        ),
-                                        modifier = Modifier.fillMaxSize(),
-                                    ) { page ->
-                                        val pageMonth = baseMonth.plusMonths((page - PAGER_BASE_PAGE).toLong())
-                                        MonthGridView(
-                                            displayedMonth = pageMonth,
-                                            weekStartDay = state.preferences.weekStartDay,
-                                            selectedDate = state.selectedDate,
-                                            schedules = state.schedules,
-                                            isPaintMode = state.isPaintMode,
-                                            onDateClick = { viewModel.onDateTappedInMonth(it) },
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .pagerCardTransition(monthPagerState, page),
+                                            label = "lowerAgendaHeight",
                                         )
+
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            VerticalPager(
+                                                state = monthPagerState,
+                                                beyondViewportPageCount = 1,
+                                                pageSpacing = 12.dp,
+                                                flingBehavior = PagerDefaults.flingBehavior(
+                                                    state = monthPagerState,
+                                                    snapPositionalThreshold = 0.22f,
+                                                    snapAnimationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow,
+                                                    ),
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(1f),
+                                            ) { page ->
+                                                val pageMonth = baseMonth.plusMonths((page - PAGER_BASE_PAGE).toLong())
+                                                MonthGridView(
+                                                    displayedMonth = pageMonth,
+                                                    weekStartDay = state.preferences.weekStartDay,
+                                                    selectedDate = state.selectedDate,
+                                                    schedules = state.schedules,
+                                                    isPaintMode = state.isPaintMode,
+                                                    isCompact = showLowerAgenda,
+                                                    onDateClick = { viewModel.onDateTappedInMonth(it) },
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .pagerCardTransition(monthPagerState, page),
+                                                )
+                                            }
+
+                                            if (animatedAgendaHeight > 4.dp) {
+                                                DayAgendaPanel(
+                                                    schedule = state.selectedDaySchedule,
+                                                    presets = state.presets,
+                                                    secondaryTags = state.secondaryTags,
+                                                    onClose = { viewModel.closeDaySheet() },
+                                                    onAssignPreset = { preset ->
+                                                        viewModel.assignPresetToDate(state.selectedDate, preset)
+                                                    },
+                                                    onOpenCustomShift = { showCustomShiftDialog = true },
+                                                    onClearShift = { viewModel.clearShift(state.selectedDate) },
+                                                    onAssignTag = { name, code, color ->
+                                                        viewModel.assignSecondaryTag(state.selectedDate, name, code, color)
+                                                    },
+                                                    onClearTag = { viewModel.clearSecondaryTag(state.selectedDate) },
+                                                    onAddEventClick = { showNewEventDialog = true },
+                                                    onEditEventClick = { ev -> editingEvent = ev },
+                                                    onDeleteEventClick = { ev -> viewModel.deleteEvent(ev) },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(animatedAgendaHeight),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
@@ -681,56 +606,193 @@ fun ShiftCalApp(
                         }
                     }
 
-                    // Bottom Month / Week / Day Navigation Bar
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
+                    // Bottom Liquid Glass Switcher (Month | Week | Day) + Period Navigation Bar (matches new sketch UI)
+                    AnimatedVisibility(
+                        visible = !showLowerAgenda,
+                        enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
                     ) {
-                        Column {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            Row(
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            // Apple Liquid Glass Capsule View Mode Switcher moved to bottom above < Month >
+                            val isDark = LocalShiftCalDarkTheme.current
+                            val modes = CalendarViewMode.entries
+                            val selectedIndex = modes.indexOf(state.viewMode).coerceAtLeast(0)
+                            val trackBrush = if (isDark) {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.11f),
+                                        Color.White.copy(alpha = 0.05f),
+                                    ),
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.62f),
+                                    ),
+                                )
+                            }
+                            val trackBorder = if (isDark) {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.24f),
+                                        Color.White.copy(alpha = 0.06f),
+                                    ),
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.85f),
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    ),
+                                )
+                            }
+                            val activePillBrush = if (isDark) {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.24f),
+                                        Color.White.copy(alpha = 0.12f),
+                                    ),
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.96f),
+                                        Color.White.copy(alpha = 0.76f),
+                                    ),
+                                )
+                            }
+                            val activePillBorder = if (isDark) {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.40f),
+                                        Color.White.copy(alpha = 0.10f),
+                                    ),
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White,
+                                        Color.Black.copy(alpha = 0.08f),
+                                    ),
+                                )
+                            }
+
+                            BoxWithConstraints(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .height(42.dp)
+                                    .clip(CircleShape)
+                                    .background(trackBrush)
+                                    .border(width = 0.85.dp, brush = trackBorder, shape = CircleShape)
+                                    .padding(4.dp),
                             ) {
-                                IconButton(
-                                    onClick = { viewModel.previousPeriod() },
-                                    modifier = Modifier.size(38.dp),
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                        contentDescription = "Previous",
-                                    )
+                                val segmentWidth = maxWidth / modes.size
+                                val pillOffset by animateDpAsState(
+                                    targetValue = segmentWidth * selectedIndex,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.82f,
+                                        stiffness = 420f,
+                                    ),
+                                    label = "glassPillOffsetBottom",
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = pillOffset)
+                                        .width(segmentWidth)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .background(activePillBrush)
+                                        .border(width = 0.85.dp, brush = activePillBorder, shape = CircleShape),
+                                )
+
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    modes.forEach { mode ->
+                                        val isSelected = state.viewMode == mode
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clip(CircleShape)
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                ) { viewModel.setViewMode(mode) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = when (mode) {
+                                                    CalendarViewMode.MONTH -> "Month"
+                                                    CalendarViewMode.WEEK -> "Week"
+                                                    CalendarViewMode.DAY -> "Day"
+                                                },
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
-                                AnimatedContent(
-                                    targetState = periodTitleText,
-                                    transitionSpec = {
-                                        fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
-                                    },
-                                    label = "periodTitleTransition",
-                                ) { title ->
-                                    Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 16.sp,
-                                            letterSpacing = (-0.25).sp,
-                                        ),
-                                        fontWeight = FontWeight.Normal,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                                        maxLines = 1,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { viewModel.nextPeriod() },
-                                    modifier = Modifier.size(38.dp),
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "Next",
-                                    )
+                            }
+
+                            // Bottom Month / Week / Day Navigation Bar
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        IconButton(
+                                            onClick = { viewModel.previousPeriod() },
+                                            modifier = Modifier.size(38.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                                contentDescription = "Previous",
+                                            )
+                                        }
+                                        AnimatedContent(
+                                            targetState = periodTitleText,
+                                            transitionSpec = {
+                                                fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
+                                            },
+                                            label = "periodTitleTransition",
+                                        ) { title ->
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontSize = 16.sp,
+                                                    letterSpacing = (-0.25).sp,
+                                                ),
+                                                fontWeight = FontWeight.Normal,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.nextPeriod() },
+                                            modifier = Modifier.size(38.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = "Next",
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -755,8 +817,8 @@ fun ShiftCalApp(
             }
         }
 
-        // Expandable Day Detail Bottom Sheet
-        if (state.isDaySheetOpen && !showSettings) {
+        // Expandable Day Detail Bottom Sheet (used in Week/Day views; Month uses inline Lower-Third DayAgendaPanel)
+        if (state.isDaySheetOpen && !showSettings && state.viewMode != CalendarViewMode.MONTH) {
             DayDetailSheet(
                 schedule = state.selectedDaySchedule,
                 presets = state.presets,

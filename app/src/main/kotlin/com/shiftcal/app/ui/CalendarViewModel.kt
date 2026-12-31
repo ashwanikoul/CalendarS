@@ -383,11 +383,13 @@ class CalendarViewModel(
     }
 
     fun onDateTappedInMonth(date: LocalDate) {
-        selectedDate.value = date
         if (isPaintMode.value) {
+            selectedDate.value = date
             applyActiveBrushToDate(date)
         } else {
-            isDaySheetOpen.value = true
+            val sameDateAlreadyOpen = isDaySheetOpen.value && selectedDate.value == date
+            selectedDate.value = date
+            isDaySheetOpen.value = !sameDateAlreadyOpen
         }
     }
 
