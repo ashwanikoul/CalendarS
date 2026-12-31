@@ -159,9 +159,15 @@
   }
   .peek-month-banner, .card-month-header {
     font-family: var(--mono); font-size: 21px; font-weight: 400; letter-spacing: -0.02em;
-    padding: 10px 14px 8px; border-bottom: 1px solid var(--border);
-    background: var(--surface); color: var(--text); text-align: center;
+    padding: 8px 12px; border-bottom: 1px solid var(--border);
+    background: var(--surface); color: var(--text);
+    display: flex; align-items: center; justify-content: space-between;
   }
+  .card-month-header .month-nav-arrow {
+    width: 32px; height: 32px; border-radius: 999px; font-size: 18px;
+    color: var(--muted); display: inline-flex; align-items: center; justify-content: center;
+  }
+  .card-month-header .month-nav-arrow:hover { background: var(--surface-2); color: var(--text); }
   .cell.selected-day {
     border-color: var(--primary) !important;
     box-shadow: inset 0 0 0 1px var(--primary);
@@ -375,7 +381,7 @@
         <span class="today-dot">·</span>
         <span class="today-date" id="todayDate"></span>
       </div>
-      <span class="ver-badge" id="verBadge">v2.6</span>
+      <span class="ver-badge" id="verBadge">v2.7</span>
     </div>
     <div class="header-actions">
       <button class="icon-btn" id="newEventTopBtn">+ Event</button>
@@ -408,7 +414,7 @@
     <div id="dayAgendaPanel" class="agenda-panel hidden"></div>
   </main>
 
-  <div class="glass-switcher-wrap" id="glassSwitcherWrap">
+  <div class="glass-switcher-wrap" id="glassSwitcherWrap" style="padding-bottom:14px">
     <div class="glass-switcher" id="viewSwitcher">
       <button class="glass-tab active" data-mode="month">Month</button>
       <button class="glass-tab" data-mode="week">Week</button>
@@ -416,12 +422,6 @@
       <button class="glass-tab" data-mode="recurring">↻ Recurring <span class="badge-count" id="recCountBadge">0</span></button>
     </div>
   </div>
-
-  <footer class="bottom-nav" id="bottomNav">
-    <button class="icon-btn" id="bottomPrevBtn">‹</button>
-    <span class="bottom-period" id="bottomPeriodTitle"></span>
-    <button class="icon-btn" id="bottomNextBtn">›</button>
-  </footer>
 </div>
 
 <div id="modalRoot" class="backdrop hidden"></div>
@@ -515,7 +515,7 @@ function versionSupportsRecurrence(ver) {
 function updateServerVersionUi(ver) {
   if (ver) state.serverVersion = String(ver);
   const badge = document.getElementById('verBadge');
-  if (badge) badge.textContent = state.serverVersion ? `UI v2.6 · NAS v${state.serverVersion}` : 'UI v2.6';
+  if (badge) badge.textContent = state.serverVersion ? `UI v2.7 · NAS v${state.serverVersion}` : 'UI v2.7';
   const warn = document.getElementById('serverWarnBanner');
   if (!warn) return;
   if (state.serverVersion && !versionSupportsRecurrence(state.serverVersion)) {
@@ -689,7 +689,6 @@ function renderAll() {
   // Month view puts centered Month title inside the card; Week/Day use periodBar
   document.getElementById('periodBar').classList.toggle('hidden', state.viewMode === 'month' || state.viewMode === 'recurring');
   document.getElementById('glassSwitcherWrap').classList.toggle('hidden', showLowerAgenda);
-  document.getElementById('bottomNav').classList.toggle('hidden', state.viewMode === 'recurring' || showLowerAgenda);
 
   renderPaintBar();
 
@@ -795,7 +794,7 @@ function buildMonthCardInnerHtml(year, month0, showBanner = true) {
   }
 
   return `
-    ${showBanner ? `<div class="card-month-header">${esc(bannerLabel)}</div>` : ''}
+    ${showBanner ? `<div class="card-month-header"><button class="month-nav-arrow" onclick="movePeriod(-1)" title="Previous month">‹</button><span>${esc(bannerLabel)}</span><button class="month-nav-arrow" onclick="movePeriod(1)" title="Next month">›</button></div>` : ''}
     <div class="weekdays">
       <div>MON</div><div>TUE</div><div>WED</div><div>THU</div><div>FRI</div>
       <div class="wknd">SAT</div><div class="wknd">SUN</div>
@@ -810,7 +809,6 @@ function renderMonthView() {
   document.getElementById('monthTitle').textContent = state.viewYear === now.getFullYear()
     ? mDate.toLocaleDateString(undefined, { month: 'long' })
     : mDate.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
-  document.getElementById('bottomPeriodTitle').textContent = mDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 
   const card = document.getElementById('mainCard');
   card.innerHTML = buildMonthCardInnerHtml(state.viewYear, state.viewMonth, true);
@@ -1002,7 +1000,6 @@ function renderWeekView(preserveScrollTop = null) {
   const fStr = new Date(f.y, f.m0, f.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const lStr = new Date(l.y, l.m0, l.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   document.getElementById('monthTitle').textContent = `${fStr} – ${lStr}`;
-  document.getElementById('bottomPeriodTitle').textContent = `${fStr} – ${lStr}`;
 
   const card = document.getElementById('mainCard');
   card.innerHTML = buildWeekCardInnerHtml(state.selectedEpochDay, false);
@@ -1040,7 +1037,6 @@ function renderDayView(preserveScrollTop = null) {
   const dt = new Date(p.y, p.m0, p.d);
   const title = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
   document.getElementById('monthTitle').textContent = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
-  document.getElementById('bottomPeriodTitle').textContent = title;
 
   const card = document.getElementById('mainCard');
   card.innerHTML = buildDayCardInnerHtml(ed, false);
@@ -1547,7 +1543,7 @@ function openNasInfoModal() {
   const origin = window.location.origin;
   const icsUrl = `${origin}/api/calendar.ics?token=${encodeURIComponent(state.token)}`;
   openModal(`
-    <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">UI v2.6 · NAS v${esc(state.serverVersion || '?')}</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
+    <div class="row"><h2>${esc(state.serverName)} <span class="ver-badge">UI v2.7 · NAS v${esc(state.serverVersion || '?')}</span></h2><button class="icon-btn" onclick="closeModal()">Close</button></div>
     <div class="field"><label>Server URL (enter in CalendarS Android Settings)</label><input readonly value="${esc(origin)}" onclick="this.select()" /></div>
     <div class="field"><label>Sync Token (or pair using your Passphrase)</label><input readonly value="${esc(state.token)}" onclick="this.select()" /></div>
     <div class="field"><label>Read-Only iCalendar (.ics) Feed URL (includes Recurring RRULEs)</label><input readonly value="${esc(icsUrl)}" onclick="this.select()" /></div>
@@ -1906,8 +1902,6 @@ document.querySelectorAll('#viewSwitcher .glass-tab').forEach(btn => {
 
 document.getElementById('prevBtn').onclick = () => movePeriod(-1);
 document.getElementById('nextBtn').onclick = () => movePeriod(1);
-document.getElementById('bottomPrevBtn').onclick = () => movePeriod(-1);
-document.getElementById('bottomNextBtn').onclick = () => movePeriod(1);
 document.getElementById('jumpToday').onclick = () => {
   const n = new Date();
   state.viewYear = n.getFullYear(); state.viewMonth = n.getMonth(); state.selectedEpochDay = todayEpochDay();

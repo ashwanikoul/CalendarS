@@ -39,20 +39,16 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconToggleButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -263,28 +259,8 @@ fun ShiftCalApp(
                         )
                     }
 
-                    // Live period title (updated directly by the active pager while dragging)
                     val baseMonth = remember { YearMonth.now() }
                     val baseToday = remember { LocalDate.now() }
-                    var livePeriodTitle by remember { mutableStateOf<String?>(null) }
-                    LaunchedEffect(state.viewMode) {
-                        livePeriodTitle = null
-                    }
-
-                    val fallbackPeriodTitle = when (state.viewMode) {
-                        CalendarViewMode.MONTH -> state.displayedMonth.format(
-                            DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()),
-                        )
-                        CalendarViewMode.WEEK -> {
-                            val week = state.weekDates
-                            val fmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
-                            "${week.first().format(fmt)} – ${week.last().format(fmt)}"
-                        }
-                        CalendarViewMode.DAY -> state.selectedDate.format(
-                            DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault()),
-                        )
-                    }
-                    val periodTitleText = livePeriodTitle ?: fallbackPeriodTitle
 
                     // Active Calendar View with smooth finger-tracking paging
                     Box(
@@ -310,17 +286,6 @@ fun ShiftCalApp(
                                         pageCount = { PAGER_PAGE_COUNT },
                                     )
                                     val latestDisplayedMonth by rememberUpdatedState(state.displayedMonth)
-
-                                    LaunchedEffect(monthPagerState) {
-                                        snapshotFlow { monthPagerState.currentPage }
-                                            .distinctUntilChanged()
-                                            .collect { page ->
-                                                val m = baseMonth.plusMonths((page - PAGER_BASE_PAGE).toLong())
-                                                livePeriodTitle = m.format(
-                                                    DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()),
-                                                )
-                                            }
-                                    }
 
                                     LaunchedEffect(monthPagerState) {
                                         snapshotFlow { monthPagerState.settledPage }
@@ -440,17 +405,6 @@ fun ShiftCalApp(
                                         var sharedWeekScrollPx by remember { mutableStateOf<Int?>(null) }
 
                                         LaunchedEffect(weekPagerState) {
-                                            val fmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
-                                            snapshotFlow { weekPagerState.currentPage }
-                                                .distinctUntilChanged()
-                                                .collect { page ->
-                                                    val wStart = baseWeekStart.plusWeeks((page - PAGER_BASE_PAGE).toLong())
-                                                    val wEnd = wStart.plusDays(6)
-                                                    livePeriodTitle = "${wStart.format(fmt)} – ${wEnd.format(fmt)}"
-                                                }
-                                        }
-
-                                        LaunchedEffect(weekPagerState) {
                                             snapshotFlow { weekPagerState.settledPage }
                                                 .distinctUntilChanged()
                                                 .collect { settled ->
@@ -529,16 +483,6 @@ fun ShiftCalApp(
                                     )
                                     val latestSelectedDate by rememberUpdatedState(state.selectedDate)
                                     var sharedDayScrollPx by remember { mutableStateOf<Int?>(null) }
-
-                                    LaunchedEffect(dayPagerState) {
-                                        val fmt = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
-                                        snapshotFlow { dayPagerState.currentPage }
-                                            .distinctUntilChanged()
-                                            .collect { page ->
-                                                val d = baseToday.plusDays((page - DAY_BASE_PAGE).toLong())
-                                                livePeriodTitle = d.format(fmt)
-                                            }
-                                    }
 
                                     LaunchedEffect(dayPagerState) {
                                         snapshotFlow { dayPagerState.settledPage }
@@ -681,7 +625,7 @@ fun ShiftCalApp(
                             BoxWithConstraints(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp)
                                     .height(42.dp)
                                     .clip(CircleShape)
                                     .background(trackBrush)
@@ -735,61 +679,6 @@ fun ShiftCalApp(
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                                                 },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Bottom Month / Week / Day Navigation Bar
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        IconButton(
-                                            onClick = { viewModel.previousPeriod() },
-                                            modifier = Modifier.size(38.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                                contentDescription = "Previous",
-                                            )
-                                        }
-                                        AnimatedContent(
-                                            targetState = periodTitleText,
-                                            transitionSpec = {
-                                                fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
-                                            },
-                                            label = "periodTitleTransition",
-                                        ) { title ->
-                                            Text(
-                                                text = title,
-                                                style = MaterialTheme.typography.titleMedium.copy(
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontSize = 16.sp,
-                                                    letterSpacing = (-0.25).sp,
-                                                ),
-                                                fontWeight = FontWeight.Normal,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                                                maxLines = 1,
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.nextPeriod() },
-                                            modifier = Modifier.size(38.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                contentDescription = "Next",
                                             )
                                         }
                                     }

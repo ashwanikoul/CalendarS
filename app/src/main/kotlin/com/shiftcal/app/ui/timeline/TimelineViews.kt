@@ -49,6 +49,7 @@ import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.DaySchedule
 import com.shiftcal.app.domain.model.ResolvedShift
 import com.shiftcal.app.domain.model.ShiftTimeUtils
+import com.shiftcal.app.ui.theme.JetBrainsMonoFontFamily
 import com.shiftcal.app.ui.theme.LocalShiftCalDarkTheme
 import com.shiftcal.app.ui.theme.ShiftPalette
 import java.time.Instant
@@ -105,6 +106,32 @@ fun WeekTimelineView(
         ),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+        // Centered Week range title inside top of card (matches Month card)
+        if (weekDates.isNotEmpty()) {
+            val fmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
+            val first = weekDates.first()
+            val last = weekDates.last()
+            val weekTitle = if (last.year != today.year) {
+                "${first.format(fmt)} – ${last.format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()))}"
+            } else {
+                "${first.format(fmt)} – ${last.format(fmt)}"
+            }
+            Text(
+                text = weekTitle,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 17.sp,
+                    letterSpacing = (-0.3).sp,
+                ),
+                fontWeight = FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 7.dp),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        }
         // Week header row with shift badges & all-day chips
         Row(
             modifier = Modifier
