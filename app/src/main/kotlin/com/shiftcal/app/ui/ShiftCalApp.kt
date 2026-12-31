@@ -141,6 +141,8 @@ fun ShiftCalApp(
                 secondaryTags = state.secondaryTags,
                 recurringEvents = state.recurringEvents,
                 nasSyncStatus = state.nasSyncStatus,
+                deviceCalendars = state.deviceCalendars,
+                hasCalendarPermission = state.hasCalendarPermission,
                 onBack = { showSettings = false },
                 onAddPreset = { showNewPresetDialog = true },
                 onEditPreset = { editingPreset = it },
@@ -154,10 +156,17 @@ fun ShiftCalApp(
                 onAddSecondaryTag = { showNewTagDialog = true },
                 onDeleteSecondaryTag = { viewModel.deleteSecondaryTag(it) },
                 onWeekStartDayChange = { viewModel.setWeekStartDay(it) },
-                onPairWithNas = { url, pass -> viewModel.pairWithNas(url, pass) },
-                onSyncNasNow = { viewModel.syncNasNow() },
+                onPairWithNas = { lanUrl, tsUrl, pass -> viewModel.pairWithNas(lanUrl, tsUrl, pass) },
+                onSyncNasNow = { lanUrl, tsUrl -> viewModel.updateNasUrlsAndSync(lanUrl, tsUrl) },
+                onUpdateNasUrls = { lanUrl, tsUrl -> viewModel.updateNasUrls(lanUrl, tsUrl) },
                 onDisconnectNas = { viewModel.disconnectNas() },
                 onNasAutoSyncToggle = { viewModel.setNasAutoSync(it) },
+                onGoogleCalendarToggle = { viewModel.onGoogleCalendarSyncToggle(it) },
+                onCalendarPermissionResult = { viewModel.onCalendarPermissionResult(it) },
+                onSyncShiftsToGoogleToggle = { viewModel.setSyncShiftsToGoogleCalendar(it) },
+                onSelectTargetGoogleCalendar = { viewModel.setTargetGoogleCalendar(it) },
+                onToggleVisibleGoogleCalendar = { viewModel.toggleVisibleGoogleCalendar(it) },
+                onSyncGoogleCalendarNow = { viewModel.syncGoogleCalendarNow() },
                 onThemeModeChange = { viewModel.setThemeMode(it) },
                 onDynamicColorToggle = { viewModel.setUseDynamicColor(it) },
             )
@@ -764,7 +773,7 @@ fun ShiftCalApp(
                 onNewTagClick = { showNewTagDialog = true },
                 onAddEventClick = { showNewEventDialog = true },
                 onEditEventClick = { ev -> editingEvent = ev },
-                onDeleteEventClick = { ev -> viewModel.deleteLocalEvent(ev.eventId) },
+                onDeleteEventClick = { ev -> viewModel.deleteEvent(ev) },
             )
         }
 
@@ -827,15 +836,15 @@ fun ShiftCalApp(
                     editingEvent = null
                     defaultNewEventRecurrence = EventRecurrence.NONE
                 },
-                onDelete = { eventId ->
-                    viewModel.deleteLocalEvent(eventId)
+                onDelete = { _ ->
+                    editingEvent?.let { viewModel.deleteEvent(it) }
                     showNewEventDialog = false
                     editingEvent = null
                     defaultNewEventRecurrence = EventRecurrence.NONE
                 },
-                onSave = { eventId, title, desc, loc, startMs, endMs, allDay, colorArgb, remMins, recurrence, untilMs ->
-                    viewModel.saveLocalEvent(
-                        existingEventId = eventId,
+                onSave = { _, title, desc, loc, startMs, endMs, allDay, colorArgb, remMins, recurrence, untilMs ->
+                    viewModel.saveEvent(
+                        existingEvent = editingEvent,
                         title = title,
                         description = desc,
                         location = loc,

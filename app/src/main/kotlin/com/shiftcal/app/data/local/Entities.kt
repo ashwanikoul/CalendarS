@@ -200,7 +200,7 @@ data class LocalEventEntity(
 ) {
     fun toCalendarEvent(): CalendarEvent = CalendarEvent(
         eventId = id,
-        calendarId = 1L,
+        calendarId = CalendarEvent.LOCAL_NAS_CALENDAR_ID,
         calendarName = "CalendarS NAS",
         accountName = "Local / NAS",
         title = title,

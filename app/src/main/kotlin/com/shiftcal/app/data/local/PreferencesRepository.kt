@@ -31,10 +31,14 @@ class PreferencesRepository(private val context: Context) {
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val NAS_SERVER_URL = stringPreferencesKey("nas_server_url")
+        val NAS_TAILSCALE_URL = stringPreferencesKey("nas_tailscale_url")
+        val NAS_LAST_ROUTE = stringPreferencesKey("nas_last_route")
         val NAS_SYNC_TOKEN = stringPreferencesKey("nas_sync_token")
         val NAS_SERVER_NAME = stringPreferencesKey("nas_server_name")
         val NAS_AUTO_SYNC = booleanPreferencesKey("nas_auto_sync")
         val NAS_LAST_SYNC_AT = longPreferencesKey("nas_last_sync_at")
+        val GOOGLE_CALENDAR_SYNC_ENABLED = booleanPreferencesKey("google_calendar_sync_enabled")
+        val SYNC_SHIFTS_TO_GOOGLE_CALENDAR = booleanPreferencesKey("sync_shifts_to_google_calendar")
     }
 
     val preferences: Flow<AppPreferences> = context.shiftCalDataStore.data.map { prefs ->
@@ -58,10 +62,14 @@ class PreferencesRepository(private val context: Context) {
             useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
             themeMode = themeMode,
             nasServerUrl = prefs[Keys.NAS_SERVER_URL] ?: "",
+            nasTailscaleUrl = prefs[Keys.NAS_TAILSCALE_URL] ?: "",
+            nasLastRoute = prefs[Keys.NAS_LAST_ROUTE] ?: "",
             nasSyncToken = prefs[Keys.NAS_SYNC_TOKEN] ?: "",
             nasServerName = prefs[Keys.NAS_SERVER_NAME] ?: "",
             nasAutoSync = prefs[Keys.NAS_AUTO_SYNC] ?: true,
             nasLastSyncAt = prefs[Keys.NAS_LAST_SYNC_AT] ?: 0L,
+            googleCalendarSyncEnabled = prefs[Keys.GOOGLE_CALENDAR_SYNC_ENABLED] ?: false,
+            syncShiftsToGoogleCalendar = prefs[Keys.SYNC_SHIFTS_TO_GOOGLE_CALENDAR] ?: true,
         )
     }
 
@@ -104,21 +112,41 @@ class PreferencesRepository(private val context: Context) {
         context.shiftCalDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
-    suspend fun saveNasCredentials(serverUrl: String, syncToken: String, serverName: String) {
+    suspend fun saveNasCredentials(
+        lanUrl: String,
+        tailscaleUrl: String,
+        syncToken: String,
+        serverName: String,
+        route: String,
+    ) {
         context.shiftCalDataStore.edit {
-            it[Keys.NAS_SERVER_URL] = serverUrl
+            it[Keys.NAS_SERVER_URL] = lanUrl
+            it[Keys.NAS_TAILSCALE_URL] = tailscaleUrl
+            it[Keys.NAS_LAST_ROUTE] = route
             it[Keys.NAS_SYNC_TOKEN] = syncToken
             it[Keys.NAS_SERVER_NAME] = serverName
             it[Keys.NAS_LAST_SYNC_AT] = 0L
         }
     }
 
+    suspend fun updateNasUrls(lanUrl: String, tailscaleUrl: String) {
+        context.shiftCalDataStore.edit {
+            it[Keys.NAS_SERVER_URL] = lanUrl
+            it[Keys.NAS_TAILSCALE_URL] = tailscaleUrl
+        }
+    }
+
+    suspend fun setNasLastRoute(route: String) {
+        context.shiftCalDataStore.edit { it[Keys.NAS_LAST_ROUTE] = route }
+    }
+
     suspend fun clearNasCredentials() {
         context.shiftCalDataStore.edit {
-            it.remove(Keys.NAS_SERVER_URL)
+            // Keep LAN & Tailscale URLs filled in for convenience when signing back in
             it.remove(Keys.NAS_SYNC_TOKEN)
             it.remove(Keys.NAS_SERVER_NAME)
             it.remove(Keys.NAS_LAST_SYNC_AT)
+            it.remove(Keys.NAS_LAST_ROUTE)
         }
     }
 
@@ -128,5 +156,13 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setNasLastSyncAt(timestampMillis: Long) {
         context.shiftCalDataStore.edit { it[Keys.NAS_LAST_SYNC_AT] = timestampMillis }
+    }
+
+    suspend fun setGoogleCalendarSyncEnabled(enabled: Boolean) {
+        context.shiftCalDataStore.edit { it[Keys.GOOGLE_CALENDAR_SYNC_ENABLED] = enabled }
+    }
+
+    suspend fun setSyncShiftsToGoogleCalendar(enabled: Boolean) {
+        context.shiftCalDataStore.edit { it[Keys.SYNC_SHIFTS_TO_GOOGLE_CALENDAR] = enabled }
     }
 }

@@ -124,7 +124,14 @@ data class CalendarEvent(
     val reminderMinutes: Int? = null,
     val recurrenceRule: EventRecurrence = EventRecurrence.NONE,
     val recurrenceUntilMillis: Long? = null,
-)
+) {
+    val isGoogleCalendarEvent: Boolean
+        get() = calendarId > 0L
+
+    companion object {
+        const val LOCAL_NAS_CALENDAR_ID = -1L
+    }
+}
 
 data class DeviceCalendar(
     val id: Long,
@@ -187,6 +194,7 @@ data class NasSyncStatus(
     val lastSyncAt: Long = 0L,
     val pendingChanges: Int = 0,
     val message: String = "",
+    val activeRoute: String = "",
 )
 
 data class AppPreferences(
@@ -198,13 +206,25 @@ data class AppPreferences(
     val useDynamicColor: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val nasServerUrl: String = "",
+    val nasTailscaleUrl: String = "",
+    val nasLastRoute: String = "",
     val nasSyncToken: String = "",
     val nasServerName: String = "",
     val nasAutoSync: Boolean = true,
     val nasLastSyncAt: Long = 0L,
+    val googleCalendarSyncEnabled: Boolean = false,
+    val syncShiftsToGoogleCalendar: Boolean = true,
 ) {
     val isNasConfigured: Boolean
-        get() = nasServerUrl.isNotBlank() && nasSyncToken.isNotBlank()
+        get() = (nasServerUrl.isNotBlank() || nasTailscaleUrl.isNotBlank()) && nasSyncToken.isNotBlank()
+
+    val activeWebUiUrl: String
+        get() = when {
+            nasLastRoute.equals("Tailscale", ignoreCase = true) && nasTailscaleUrl.isNotBlank() -> nasTailscaleUrl
+            nasLastRoute.equals("LAN", ignoreCase = true) && nasServerUrl.isNotBlank() -> nasServerUrl
+            nasServerUrl.isNotBlank() -> nasServerUrl
+            else -> nasTailscaleUrl
+        }
 }
 
 object ShiftTimeUtils {

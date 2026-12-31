@@ -1,6 +1,7 @@
 package com.shiftcal.app
 
 import android.app.Application
+import com.shiftcal.app.data.calendar.CalendarProviderDataSource
 import com.shiftcal.app.data.local.PreferencesRepository
 import com.shiftcal.app.data.local.ShiftCalDatabase
 import com.shiftcal.app.data.nas.NasSyncClient
@@ -31,6 +32,7 @@ class ShiftCalApplication : Application() {
         repository = ScheduleRepository(
             dao = database.dao(),
             preferencesRepository = preferencesRepository,
+            calendarDataSource = CalendarProviderDataSource(this),
             nasClient = NasSyncClient(),
             onScheduleMutated = {
                 ShiftReminderScheduler.enqueueReschedule(this@ShiftCalApplication)

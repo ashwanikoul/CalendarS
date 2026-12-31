@@ -1,5 +1,6 @@
 package com.shiftcal.app.data.repository
 
+import com.shiftcal.app.data.calendar.CalendarProviderDataSource
 import com.shiftcal.app.data.local.LocalEventEntity
 import com.shiftcal.app.data.local.PreferencesRepository
 import com.shiftcal.app.data.local.SecondaryTagEntity
@@ -14,7 +15,9 @@ import com.shiftcal.app.data.nas.NasSecondaryTagDto
 import com.shiftcal.app.data.nas.NasSyncClient
 import com.shiftcal.app.data.nas.NasSyncRequest
 import com.shiftcal.app.domain.model.AppPreferences
+import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.DaySchedule
+import com.shiftcal.app.domain.model.DeviceCalendar
 import com.shiftcal.app.domain.model.EventRecurrence
 import com.shiftcal.app.domain.model.NasConnectionState
 import com.shiftcal.app.domain.model.NasSyncStatus
@@ -24,12 +27,16 @@ import com.shiftcal.app.domain.model.SecondaryTag
 import com.shiftcal.app.domain.model.ShiftAssignment
 import com.shiftcal.app.domain.model.ShiftPreset
 import com.shiftcal.app.domain.model.ShiftScheduleMerger
+import com.shiftcal.app.domain.model.ShiftTimeUtils
 import com.shiftcal.app.domain.model.ThemeMode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,21 +45,72 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ScheduleRepository(
     private val dao: ShiftCalDao,
     private val preferencesRepository: PreferencesRepository,
+    private val calendarDataSource: CalendarProviderDataSource? = null,
     private val nasClient: NasSyncClient = NasSyncClient(),
     private val onScheduleMutated: suspend () -> Unit = {},
 ) {
     private val syncMutex = Mutex()
     private val _nasSyncStatus = MutableStateFlow(NasSyncStatus())
     val nasSyncStatus: StateFlow<NasSyncStatus> = _nasSyncStatus.asStateFlow()
+    private val googleRefreshTick = MutableStateFlow(0L)
 
     val presets: Flow<List<ShiftPreset>> = dao.observePresets().map { list -> list.map { it.toDomain() } }
     val secondaryTags: Flow<List<SecondaryTag>> = dao.observeSecondaryTags().map { list -> list.map { it.toDomain() } }
-    val recurringEvents: Flow<List<com.shiftcal.app.domain.model.CalendarEvent>> =
+    val recurringEvents: Flow<List<CalendarEvent>> =
         dao.observeRecurringEvents().map { list -> list.map { it.toCalendarEvent() } }
     val preferences: Flow<AppPreferences> = preferencesRepository.preferences
+
+    fun hasCalendarReadPermission(): Boolean = calendarDataSource?.hasReadPermission() == true
+    fun hasCalendarWritePermission(): Boolean = calendarDataSource?.hasWritePermission() == true
+
+    suspend fun getDeviceCalendars(): List<DeviceCalendar> =
+        calendarDataSource?.getDeviceCalendars().orEmpty()
+
+    fun resolveDefaultGoogleCalendar(calendars: List<DeviceCalendar>, targetId: Long? = null): DeviceCalendar? {
+        if (targetId != null) {
+            calendars.firstOrNull { it.id == targetId && it.canWrite }?.let { return it }
+        }
+        val googleCals = calendars.filter { it.accountType.equals("com.google", ignoreCase = true) }
+        return googleCals.firstOrNull { it.isPrimary && it.canWrite }
+            ?: googleCals.firstOrNull { it.canWrite }
+            ?: googleCals.firstOrNull { it.isPrimary }
+            ?: calendars.firstOrNull { it.isPrimary && it.canWrite }
+            ?: calendars.firstOrNull { it.canWrite }
+            ?: calendars.firstOrNull()
+    }
+
+    private suspend fun fetchGoogleEventsIfEnabled(
+        prefs: AppPreferences,
+        startMillis: Long,
+        endMillis: Long,
+        assignments: List<ShiftAssignment>,
+    ): List<CalendarEvent> {
+        val ds = calendarDataSource ?: return emptyList()
+        if (!prefs.googleCalendarSyncEnabled || !ds.hasReadPermission()) return emptyList()
+        val calendars = ds.getDeviceCalendars()
+        val visibleIds: Set<Long>? = when {
+            prefs.visibleCalendarIds != null -> prefs.visibleCalendarIds
+            else -> {
+                // Default to all calendars belonging to the device's default Google account
+                val defaultCal = resolveDefaultGoogleCalendar(calendars, prefs.targetSyncCalendarId)
+                if (defaultCal != null && defaultCal.accountName.isNotBlank()) {
+                    calendars
+                        .filter { it.accountName.equals(defaultCal.accountName, ignoreCase = true) }
+                        .map { it.id }
+                        .toSet()
+                } else {
+                    null
+                }
+            }
+        }
+        val syncedShiftProviderIds = assignments.mapNotNull { it.providerEventId }.toSet()
+        return ds.getEventsInRange(startMillis, endMillis, visibleIds)
+            .filterNot { it.eventId in syncedShiftProviderIds }
+    }
 
     fun observeSchedulesForDates(dates: List<LocalDate>): Flow<Map<LocalDate, DaySchedule>> {
         if (dates.isEmpty()) return MutableStateFlow(emptyMap())
@@ -68,17 +126,28 @@ class ScheduleRepository(
         val eventsFlow = dao.observeEventsInRange(startMillis, endMillis)
             .map { entities -> entities.map { it.toCalendarEvent() } }
 
+        val providerTriggerFlow: Flow<Long> = preferences.flatMapLatest { prefs ->
+            if (prefs.googleCalendarSyncEnabled && calendarDataSource?.hasReadPermission() == true) {
+                combine(calendarDataSource.observeCalendarChanges(), googleRefreshTick) { _, tick -> tick }
+            } else {
+                flowOf(0L)
+            }
+        }
+
         return combine(
             presets,
             assignmentsFlow,
             eventsFlow,
-        ) { presetList, assignmentList, localEvents ->
-            val expandedEvents = RecurrenceExpander.expand(localEvents, dates, zoneId)
+            preferences,
+            providerTriggerFlow,
+        ) { presetList, assignmentList, localEvents, prefs, _ ->
+            val expandedLocal = RecurrenceExpander.expand(localEvents, dates, zoneId)
+            val googleEvents = fetchGoogleEventsIfEnabled(prefs, startMillis, endMillis, assignmentList)
             ShiftScheduleMerger.buildSchedules(
                 dates = dates,
                 presets = presetList,
                 assignments = assignmentList,
-                calendarEvents = expandedEvents,
+                calendarEvents = expandedLocal + googleEvents,
                 autoMatchEnabled = false,
                 zoneId = zoneId,
             )
@@ -96,15 +165,60 @@ class ScheduleRepository(
         val presetList = dao.getAllPresets().map { it.toDomain() }
         val assignmentList = dao.getAssignmentsInRange(minDate.toEpochDay(), maxDate.toEpochDay()).map { it.toDomain() }
         val localEvents = dao.getEventsInRange(startMillis, endMillis).map { it.toCalendarEvent() }
-        val expandedEvents = RecurrenceExpander.expand(localEvents, dates, zoneId)
+        val expandedLocal = RecurrenceExpander.expand(localEvents, dates, zoneId)
+        val prefs = preferencesRepository.currentPreferences()
+        val googleEvents = fetchGoogleEventsIfEnabled(prefs, startMillis, endMillis, assignmentList)
         return ShiftScheduleMerger.buildSchedules(
             dates = dates,
             presets = presetList,
             assignments = assignmentList,
-            calendarEvents = expandedEvents,
+            calendarEvents = expandedLocal + googleEvents,
             autoMatchEnabled = false,
             zoneId = zoneId,
         )
+    }
+
+    private suspend fun mirrorShiftToGoogleIfEnabled(
+        date: LocalDate,
+        title: String,
+        shortCode: String,
+        startMinute: Int,
+        endMinute: Int,
+        isAllDay: Boolean,
+        isOvernight: Boolean,
+        notes: String,
+        reminderEnabled: Boolean,
+        reminderMinutesBefore: Int,
+        existingProviderEventId: Long?,
+    ): Long? {
+        val ds = calendarDataSource ?: return existingProviderEventId
+        val prefs = preferencesRepository.currentPreferences()
+        if (!prefs.googleCalendarSyncEnabled || !prefs.syncShiftsToGoogleCalendar || !ds.hasWritePermission()) {
+            return existingProviderEventId
+        }
+        val calendars = ds.getDeviceCalendars()
+        val target = resolveDefaultGoogleCalendar(calendars, prefs.targetSyncCalendarId) ?: return existingProviderEventId
+        val (startMs, endMs) = ShiftTimeUtils.shiftInstantRange(date, startMinute, endMinute, isAllDay, isOvernight)
+        return ds.upsertEvent(
+            existingEventId = existingProviderEventId,
+            calendarId = target.id,
+            title = "$title [$shortCode]",
+            description = notes,
+            location = "",
+            startMillis = startMs,
+            endMillis = endMs,
+            isAllDay = isAllDay,
+            reminderMinutes = if (reminderEnabled) reminderMinutesBefore else null,
+        ) ?: existingProviderEventId
+    }
+
+    private suspend fun deleteShiftFromGoogleIfPresent(providerEventId: Long?) {
+        if (providerEventId == null) return
+        val ds = calendarDataSource ?: return
+        val prefs = preferencesRepository.currentPreferences()
+        if (prefs.googleCalendarSyncEnabled && ds.hasWritePermission()) {
+            ds.deleteEvent(providerEventId)
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -160,6 +274,19 @@ class ScheduleRepository(
     suspend fun assignPresetToDate(date: LocalDate, preset: ShiftPreset): PaintUndoEntry {
         val previous = dao.getActiveAssignmentForDate(date.toEpochDay())?.toDomain()
         val presetEntity = dao.getPresetById(preset.id)
+        val providerId = mirrorShiftToGoogleIfEnabled(
+            date = date,
+            title = preset.name,
+            shortCode = preset.shortCode,
+            startMinute = preset.startMinute,
+            endMinute = preset.endMinute,
+            isAllDay = preset.isAllDay,
+            isOvernight = preset.isOvernight,
+            notes = previous?.notes.orEmpty(),
+            reminderEnabled = preset.reminderEnabled,
+            reminderMinutesBefore = preset.reminderMinutesBefore,
+            existingProviderEventId = previous?.providerEventId,
+        )
         val updated = ShiftAssignment(
             date = date,
             presetId = preset.id,
@@ -167,7 +294,7 @@ class ScheduleRepository(
             secondaryTagCode = previous?.secondaryTagCode,
             secondaryTagColorArgb = previous?.secondaryTagColorArgb,
             notes = previous?.notes.orEmpty(),
-            providerEventId = null,
+            providerEventId = providerId,
             reminderEnabled = preset.reminderEnabled,
             reminderMinutesBefore = preset.reminderMinutesBefore,
         )
@@ -200,6 +327,19 @@ class ScheduleRepository(
         val previous = dao.getActiveAssignmentForDate(date.toEpochDay())?.toDomain()
         val cleanName = name.trim()
         val cleanCode = shortCode.trim().take(4).uppercase().ifBlank { cleanName.take(3).uppercase() }
+        val providerId = mirrorShiftToGoogleIfEnabled(
+            date = date,
+            title = cleanName,
+            shortCode = cleanCode,
+            startMinute = startMinute,
+            endMinute = endMinute,
+            isAllDay = isAllDay,
+            isOvernight = isOvernight,
+            notes = notes,
+            reminderEnabled = reminderEnabled,
+            reminderMinutesBefore = reminderMinutesBefore,
+            existingProviderEventId = previous?.providerEventId,
+        )
 
         val updated = ShiftAssignment(
             date = date,
@@ -215,7 +355,7 @@ class ScheduleRepository(
             secondaryTagCode = previous?.secondaryTagCode,
             secondaryTagColorArgb = previous?.secondaryTagColorArgb,
             notes = notes,
-            providerEventId = null,
+            providerEventId = providerId,
             reminderEnabled = reminderEnabled,
             reminderMinutesBefore = reminderMinutesBefore,
         )
@@ -287,6 +427,7 @@ class ScheduleRepository(
     suspend fun clearShiftOnDate(date: LocalDate): PaintUndoEntry {
         val existingEntity = dao.getActiveAssignmentForDate(date.toEpochDay())
         val previous = existingEntity?.toDomain()
+        deleteShiftFromGoogleIfPresent(previous?.providerEventId)
         if (previous != null && previous.hasSecondaryTag) {
             val keepTagOnly = ShiftAssignment(
                 date = date,
@@ -417,26 +558,125 @@ class ScheduleRepository(
         return true
     }
 
+    suspend fun saveGoogleCalendarEvent(
+        existingEventId: Long?,
+        calendarId: Long,
+        title: String,
+        description: String,
+        location: String,
+        startMillis: Long,
+        endMillis: Long,
+        isAllDay: Boolean,
+        reminderMinutes: Int?,
+    ): Long? {
+        val id = calendarDataSource?.upsertEvent(
+            existingEventId = existingEventId,
+            calendarId = calendarId,
+            title = title,
+            description = description,
+            location = location,
+            startMillis = startMillis,
+            endMillis = endMillis,
+            isAllDay = isAllDay,
+            reminderMinutes = reminderMinutes,
+        )
+        googleRefreshTick.value = System.currentTimeMillis()
+        onScheduleMutated()
+        return id
+    }
+
+    suspend fun deleteGoogleCalendarEvent(eventId: Long): Boolean {
+        val deleted = calendarDataSource?.deleteEvent(eventId) == true
+        googleRefreshTick.value = System.currentTimeMillis()
+        onScheduleMutated()
+        return deleted
+    }
+
+    suspend fun syncGoogleCalendarNow(): String {
+        val ds = calendarDataSource ?: return "Calendar provider unavailable"
+        val prefs = preferencesRepository.currentPreferences()
+        if (!prefs.googleCalendarSyncEnabled) return "Google Calendar sync is off"
+        if (!ds.hasReadPermission()) return "Grant Calendar permission to sync"
+        val calendars = ds.getDeviceCalendars()
+        val target = resolveDefaultGoogleCalendar(calendars, prefs.targetSyncCalendarId)
+            ?: return "No Google account calendar found on device"
+        var mirrored = 0
+        if (prefs.syncShiftsToGoogleCalendar && ds.hasWritePermission()) {
+            val today = LocalDate.now()
+            val presetsById = dao.getAllPresets().associateBy { it.id }
+            val entities = dao.getAssignmentsInRange(
+                today.minusDays(30).toEpochDay(),
+                today.plusDays(90).toEpochDay(),
+            )
+            entities.forEach { ent ->
+                val a = ent.toDomain()
+                val preset = a.presetId?.let { presetsById[it]?.toDomain() }
+                val title = preset?.name ?: a.customName ?: return@forEach
+                val code = preset?.shortCode ?: a.customShortCode ?: title.take(3).uppercase()
+                val startMin = preset?.startMinute ?: a.customStartMinute ?: (9 * 60)
+                val endMin = preset?.endMinute ?: a.customEndMinute ?: (17 * 60)
+                val allDay = preset?.isAllDay ?: a.customIsAllDay
+                val overnight = preset?.isOvernight ?: a.customIsOvernight
+                val remEn = a.reminderEnabled ?: preset?.reminderEnabled ?: false
+                val remMin = a.reminderMinutesBefore ?: preset?.reminderMinutesBefore ?: 60
+                val providerId = mirrorShiftToGoogleIfEnabled(
+                    date = a.date,
+                    title = title,
+                    shortCode = code,
+                    startMinute = startMin,
+                    endMinute = endMin,
+                    isAllDay = allDay,
+                    isOvernight = overnight,
+                    notes = a.notes,
+                    reminderEnabled = remEn,
+                    reminderMinutesBefore = remMin,
+                    existingProviderEventId = a.providerEventId,
+                )
+                if (providerId != null && providerId != a.providerEventId) {
+                    dao.upsertAssignment(ent.copy(providerEventId = providerId))
+                    mirrored++
+                }
+            }
+        }
+        googleRefreshTick.value = System.currentTimeMillis()
+        onScheduleMutated()
+        val acct = target.accountName.ifBlank { target.displayName }
+        return if (mirrored > 0) "Synced with $acct ($mirrored shifts updated)" else "Synced with $acct"
+    }
+
+    fun triggerGoogleCalendarRefresh() {
+        googleRefreshTick.value = System.currentTimeMillis()
+    }
+
     // -------------------------------------------------------------------------
-    // Self-Hosted NAS Pairing & Two-Way Offline-First Sync
+    // Self-Hosted NAS Pairing & Two-Way Offline-First Sync (LAN + Tailscale)
     // -------------------------------------------------------------------------
 
-    suspend fun pairWithNas(serverUrl: String, passphrase: String): Result<String> {
+    suspend fun updateNasUrls(lanUrl: String, tailscaleUrl: String) {
+        preferencesRepository.updateNasUrls(
+            lanUrl = nasClient.normalizeUrl(lanUrl),
+            tailscaleUrl = nasClient.normalizeUrl(tailscaleUrl),
+        )
+    }
+
+    suspend fun pairWithNas(lanUrl: String, tailscaleUrl: String, passphrase: String): Result<String> {
         _nasSyncStatus.value = _nasSyncStatus.value.copy(
             state = NasConnectionState.SYNCING,
             message = "Connecting to NAS…",
         )
-        val pairResult = nasClient.pair(serverUrl, passphrase)
+        val pairResult = nasClient.pairWithFallback(lanUrl, tailscaleUrl, passphrase)
         return pairResult.fold(
-            onSuccess = { (normalizedUrl, resp) ->
+            onSuccess = { outcome ->
                 preferencesRepository.saveNasCredentials(
-                    serverUrl = normalizedUrl,
-                    syncToken = resp.token,
-                    serverName = resp.serverName,
+                    lanUrl = outcome.normalizedLanUrl,
+                    tailscaleUrl = outcome.normalizedTailscaleUrl,
+                    syncToken = outcome.response.token,
+                    serverName = outcome.response.serverName,
+                    route = outcome.route,
                 )
                 val status = syncWithNas(forceFull = true)
                 if (status.state == NasConnectionState.SYNCED) {
-                    Result.success("Connected to ${resp.serverName}")
+                    Result.success("Connected to ${outcome.response.serverName} (${outcome.route})")
                 } else {
                     Result.failure(Exception(status.message.ifBlank { "Paired, but sync failed" }))
                 }
@@ -591,8 +831,10 @@ class ScheduleRepository(
                 )
             }
 
-        val responseResult = nasClient.sync(
-            rawServerUrl = prefs.nasServerUrl,
+        val responseResult = nasClient.syncWithFallback(
+            rawLanUrl = prefs.nasServerUrl,
+            rawTailscaleUrl = prefs.nasTailscaleUrl,
+            preferredRoute = prefs.nasLastRoute,
             token = prefs.nasSyncToken,
             request = NasSyncRequest(
                 deviceId = "android",
@@ -605,7 +847,9 @@ class ScheduleRepository(
         )
 
         return responseResult.fold(
-            onSuccess = { resp ->
+            onSuccess = { outcome ->
+                val resp = outcome.response
+                val route = outcome.route
                 // 1. Merge incoming presets (LWW on updatedAt)
                 resp.presets.forEach { dto ->
                     val existing = dao.getPresetBySyncId(dto.syncId)
@@ -712,11 +956,13 @@ class ScheduleRepository(
 
                 val syncStamp = maxOf(resp.serverTime, System.currentTimeMillis())
                 preferencesRepository.setNasLastSyncAt(syncStamp)
+                preferencesRepository.setNasLastRoute(route)
                 val status = NasSyncStatus(
                     state = NasConnectionState.SYNCED,
                     lastSyncAt = syncStamp,
                     pendingChanges = 0,
-                    message = "Synced with ${resp.serverName}",
+                    message = "Synced with ${resp.serverName} ($route)",
+                    activeRoute = route,
                 )
                 _nasSyncStatus.value = status
                 onScheduleMutated()
@@ -730,10 +976,11 @@ class ScheduleRepository(
                     lastSyncAt = prefs.nasLastSyncAt,
                     pendingChanges = pending,
                     message = if (state == NasConnectionState.AUTH_ERROR) {
-                        err.message ?: "Authentication failed — re-pair in Settings"
+                        err.message ?: "Authentication failed — sign in again"
                     } else {
                         "Offline · saved locally"
                     },
+                    activeRoute = prefs.nasLastRoute,
                 )
                 _nasSyncStatus.value = status
                 status
@@ -750,4 +997,20 @@ class ScheduleRepository(
     suspend fun setThemeMode(mode: ThemeMode) = preferencesRepository.setThemeMode(mode)
     suspend fun setOnboardingDismissed(dismissed: Boolean) = preferencesRepository.setOnboardingDismissed(dismissed)
     suspend fun setNasAutoSync(enabled: Boolean) = preferencesRepository.setNasAutoSync(enabled)
+    suspend fun setGoogleCalendarSyncEnabled(enabled: Boolean) {
+        preferencesRepository.setGoogleCalendarSyncEnabled(enabled)
+        googleRefreshTick.value = System.currentTimeMillis()
+        onScheduleMutated()
+    }
+    suspend fun setSyncShiftsToGoogleCalendar(enabled: Boolean) {
+        preferencesRepository.setSyncShiftsToGoogleCalendar(enabled)
+    }
+    suspend fun setVisibleCalendarIds(ids: Set<Long>) {
+        preferencesRepository.setVisibleCalendarIds(ids)
+        googleRefreshTick.value = System.currentTimeMillis()
+        onScheduleMutated()
+    }
+    suspend fun setTargetSyncCalendarId(calendarId: Long?) {
+        preferencesRepository.setTargetSyncCalendarId(calendarId)
+    }
 }

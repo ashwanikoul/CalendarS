@@ -8,6 +8,7 @@ import com.shiftcal.app.domain.model.AppPreferences
 import com.shiftcal.app.domain.model.CalendarEvent
 import com.shiftcal.app.domain.model.CalendarViewMode
 import com.shiftcal.app.domain.model.DaySchedule
+import com.shiftcal.app.domain.model.DeviceCalendar
 import com.shiftcal.app.domain.model.EventRecurrence
 import com.shiftcal.app.domain.model.NasConnectionState
 import com.shiftcal.app.domain.model.NasSyncStatus
@@ -43,6 +44,8 @@ data class CalendarUiState(
     val recurringEvents: List<CalendarEvent> = emptyList(),
     val schedules: Map<LocalDate, DaySchedule> = emptyMap(),
     val nasSyncStatus: NasSyncStatus = NasSyncStatus(),
+    val deviceCalendars: List<DeviceCalendar> = emptyList(),
+    val hasCalendarPermission: Boolean = false,
     val isPaintMode: Boolean = false,
     val activeBrush: PaintBrush? = null,
     val undoStack: List<PaintUndoEntry> = emptyList(),
@@ -72,6 +75,8 @@ class CalendarViewModel(
     private val undoStack = MutableStateFlow<List<PaintUndoEntry>>(emptyList())
     private val isDaySheetOpen = MutableStateFlow(false)
     private val snackbarMessage = MutableStateFlow<String?>(null)
+    private val deviceCalendars = MutableStateFlow<List<DeviceCalendar>>(emptyList())
+    private val hasCalendarPermission = MutableStateFlow(false)
 
     private var debouncedSyncJob: Job? = null
 
@@ -128,13 +133,19 @@ class CalendarViewModel(
         NavState(month, date, mode, paint, brush)
     }
 
+    private val googleCalFlow = combine(
+        deviceCalendars,
+        hasCalendarPermission,
+    ) { cals, hasPerm -> cals to hasPerm }
+
     private val transientFlow = combine(
         undoStack,
         isDaySheetOpen,
         snackbarMessage,
         repository.recurringEvents,
-    ) { undo, sheetOpen, snack, recurring ->
-        TransientState(undo, sheetOpen, snack, recurring)
+        googleCalFlow,
+    ) { undo, sheetOpen, snack, recurring, (cals, hasPerm) ->
+        TransientState(undo, sheetOpen, snack, recurring, cals, hasPerm)
     }
 
     val uiState: StateFlow<CalendarUiState> = combine(
@@ -160,6 +171,8 @@ class CalendarViewModel(
             recurringEvents = transient.recurringEvents,
             schedules = core.schedules,
             nasSyncStatus = core.nasStatus,
+            deviceCalendars = transient.deviceCalendars,
+            hasCalendarPermission = transient.hasCalendarPermission,
             isPaintMode = nav.paint,
             activeBrush = resolvedBrush,
             undoStack = transient.undo,
@@ -175,14 +188,17 @@ class CalendarViewModel(
     init {
         viewModelScope.launch {
             repository.refreshPendingCount()
-            // Silently attempt initial LAN NAS sync on launch (stays offline quietly if away)
-            val prefs = uiState.value.preferences
-            if (prefs.isNasConfigured && prefs.nasAutoSync) {
-                repository.syncWithNas()
-            } else {
-                // Also check DataStore directly on cold start before StateFlow emits
-                repository.syncWithNas()
-            }
+            refreshDeviceCalendars()
+            // Silently attempt initial LAN -> Tailscale NAS sync on launch (stays offline quietly if away)
+            repository.syncWithNas()
+        }
+    }
+
+    fun refreshDeviceCalendars() {
+        viewModelScope.launch {
+            val hasPerm = repository.hasCalendarReadPermission()
+            hasCalendarPermission.value = hasPerm
+            deviceCalendars.value = if (hasPerm) repository.getDeviceCalendars() else emptyList()
         }
     }
 
@@ -209,13 +225,33 @@ class CalendarViewModel(
         }
     }
 
-    fun pairWithNas(serverUrl: String, passphrase: String) {
+    fun pairWithNas(lanUrl: String, tailscaleUrl: String, passphrase: String) {
         viewModelScope.launch {
-            val result = repository.pairWithNas(serverUrl, passphrase)
+            val result = repository.pairWithNas(lanUrl, tailscaleUrl, passphrase)
             snackbarMessage.value = result.fold(
                 onSuccess = { it },
                 onFailure = { it.message ?: "Could not connect to NAS" },
             )
+        }
+    }
+
+    fun updateNasUrlsAndSync(lanUrl: String, tailscaleUrl: String) {
+        viewModelScope.launch {
+            repository.updateNasUrls(lanUrl, tailscaleUrl)
+            val status = repository.syncWithNas(forceFull = true)
+            snackbarMessage.value = when (status.state) {
+                NasConnectionState.SYNCED -> status.message.ifBlank { "Synced with NAS" }
+                NasConnectionState.OFFLINE -> "NAS unreachable — saved locally (${status.pendingChanges} pending)"
+                NasConnectionState.AUTH_ERROR -> status.message
+                NasConnectionState.NOT_CONFIGURED -> "Connect your NAS in Settings to sync"
+                NasConnectionState.SYNCING -> null
+            }
+        }
+    }
+
+    fun updateNasUrls(lanUrl: String, tailscaleUrl: String) {
+        viewModelScope.launch {
+            repository.updateNasUrls(lanUrl, tailscaleUrl)
         }
     }
 
@@ -541,6 +577,147 @@ class CalendarViewModel(
         }
     }
 
+    fun deleteEvent(event: CalendarEvent) {
+        viewModelScope.launch {
+            if (event.isGoogleCalendarEvent) {
+                val ok = repository.deleteGoogleCalendarEvent(event.eventId)
+                snackbarMessage.value = if (ok) "Deleted from Google Calendar" else "Could not delete Google Calendar event"
+            } else {
+                repository.deleteLocalEvent(event.eventId)
+                snackbarMessage.value = "Event deleted"
+                scheduleDebouncedAutoSync()
+            }
+        }
+    }
+
+    fun saveEvent(
+        existingEvent: CalendarEvent?,
+        title: String,
+        description: String,
+        location: String,
+        startMillis: Long,
+        endMillis: Long,
+        isAllDay: Boolean,
+        colorArgb: Long,
+        reminderMinutes: Int?,
+        recurrenceRule: EventRecurrence = EventRecurrence.NONE,
+        recurrenceUntilMillis: Long? = null,
+    ) {
+        if (existingEvent != null && existingEvent.isGoogleCalendarEvent) {
+            viewModelScope.launch {
+                val savedId = repository.saveGoogleCalendarEvent(
+                    existingEventId = existingEvent.eventId,
+                    calendarId = existingEvent.calendarId,
+                    title = title,
+                    description = description,
+                    location = location,
+                    startMillis = startMillis,
+                    endMillis = endMillis,
+                    isAllDay = isAllDay,
+                    reminderMinutes = reminderMinutes,
+                )
+                snackbarMessage.value = if (savedId != null) "Updated in Google Calendar" else "Could not update Google Calendar event"
+            }
+        } else {
+            saveLocalEvent(
+                existingEventId = existingEvent?.eventId,
+                title = title,
+                description = description,
+                location = location,
+                startMillis = startMillis,
+                endMillis = endMillis,
+                isAllDay = isAllDay,
+                colorArgb = colorArgb,
+                reminderMinutes = reminderMinutes,
+                recurrenceRule = recurrenceRule,
+                recurrenceUntilMillis = recurrenceUntilMillis,
+            )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Google Calendar Sync (optional, uses default Google account on device)
+    // -------------------------------------------------------------------------
+
+    fun onGoogleCalendarSyncToggle(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setGoogleCalendarSyncEnabled(enabled)
+            refreshDeviceCalendars()
+            if (enabled) {
+                val cals = repository.getDeviceCalendars()
+                val def = repository.resolveDefaultGoogleCalendar(cals, uiState.value.preferences.targetSyncCalendarId)
+                if (def != null) {
+                    repository.setTargetSyncCalendarId(def.id)
+                    snackbarMessage.value = "Google Calendar connected (${def.accountName.ifBlank { def.displayName }})"
+                } else if (repository.hasCalendarReadPermission()) {
+                    snackbarMessage.value = "No Google account calendar found on this device"
+                }
+            } else {
+                snackbarMessage.value = "Google Calendar sync disabled"
+            }
+        }
+    }
+
+    fun onCalendarPermissionResult(granted: Boolean) {
+        viewModelScope.launch {
+            hasCalendarPermission.value = granted
+            if (granted) {
+                val cals = repository.getDeviceCalendars()
+                deviceCalendars.value = cals
+                repository.setGoogleCalendarSyncEnabled(true)
+                val def = repository.resolveDefaultGoogleCalendar(cals, uiState.value.preferences.targetSyncCalendarId)
+                if (def != null) {
+                    repository.setTargetSyncCalendarId(def.id)
+                    val msg = repository.syncGoogleCalendarNow()
+                    snackbarMessage.value = msg
+                } else {
+                    snackbarMessage.value = "Calendar permission granted — no Google calendar found"
+                }
+            } else {
+                repository.setGoogleCalendarSyncEnabled(false)
+                snackbarMessage.value = "Calendar permission denied"
+            }
+        }
+    }
+
+    fun setSyncShiftsToGoogleCalendar(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setSyncShiftsToGoogleCalendar(enabled)
+        }
+    }
+
+    fun setTargetGoogleCalendar(calendarId: Long) {
+        viewModelScope.launch {
+            repository.setTargetSyncCalendarId(calendarId)
+            repository.triggerGoogleCalendarRefresh()
+        }
+    }
+
+    fun toggleVisibleGoogleCalendar(calendarId: Long) {
+        viewModelScope.launch {
+            val allCals = deviceCalendars.value
+            val prefs = uiState.value.preferences
+            val currentVisible = prefs.visibleCalendarIds ?: run {
+                val def = repository.resolveDefaultGoogleCalendar(allCals, prefs.targetSyncCalendarId)
+                if (def != null && def.accountName.isNotBlank()) {
+                    allCals.filter { it.accountName.equals(def.accountName, ignoreCase = true) }.map { it.id }.toSet()
+                } else {
+                    allCals.map { it.id }.toSet()
+                }
+            }
+            val next = if (calendarId in currentVisible) currentVisible - calendarId else currentVisible + calendarId
+            repository.setVisibleCalendarIds(next)
+        }
+    }
+
+    fun syncGoogleCalendarNow() {
+        viewModelScope.launch {
+            refreshDeviceCalendars()
+            val msg = repository.syncGoogleCalendarNow()
+            snackbarMessage.value = msg
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Settings
     // -------------------------------------------------------------------------
@@ -586,6 +763,8 @@ class CalendarViewModel(
         val sheetOpen: Boolean,
         val snack: String?,
         val recurringEvents: List<CalendarEvent>,
+        val deviceCalendars: List<DeviceCalendar>,
+        val hasCalendarPermission: Boolean,
     )
 
     class Factory(private val repository: ScheduleRepository) : ViewModelProvider.Factory {

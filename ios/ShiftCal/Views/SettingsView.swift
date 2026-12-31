@@ -9,7 +9,9 @@ struct SettingsView: View {
     let onAddTag: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var serverUrlInput: String = ""
+    @Environment(\.openURL) private var openURL
+    @State private var lanUrlInput: String = ""
+    @State private var tailscaleUrlInput: String = ""
     @State private var passphraseInput: String = ""
 
     var body: some View {
@@ -32,9 +34,25 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, 2)
 
+                    TextField("LAN Server URL (e.g. http://192.168.4.22:8787)", text: $lanUrlInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Tailscale Server URL (e.g. http://ugreenology:8787)", text: $tailscaleUrlInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
                     if store.nasConfig.isConfigured && store.nasSyncStatus.state != .authError {
+                        Toggle(
+                            "Automatic Background Sync",
+                            isOn: Binding(
+                                get: { store.nasConfig.autoSync },
+                                set: { store.setNasAutoSync($0) }
+                            )
+                        )
+
                         HStack(spacing: 10) {
                             Button {
+                                store.updateNasUrls(lanUrl: lanUrlInput, tailscaleUrl: tailscaleUrlInput)
                                 Task { await store.syncWithNas(forceFull: true, silent: false) }
                             } label: {
                                 Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
@@ -45,40 +63,47 @@ struct SettingsView: View {
                             Button(role: .destructive) {
                                 store.disconnectNas()
                             } label: {
-                                Text("Disconnect")
+                                Text("Sign Out")
                             }
                             .buttonStyle(.bordered)
                         }
 
-                        Toggle(
-                            "Auto-sync on local network",
-                            isOn: Binding(
-                                get: { store.nasConfig.autoSync },
-                                set: { store.setNasAutoSync($0) }
-                            )
-                        )
+                        let rawWeb = store.nasConfig.activeWebUiUrl.isEmpty
+                            ? (lanUrlInput.isEmpty ? tailscaleUrlInput : lanUrlInput)
+                            : store.nasConfig.activeWebUiUrl
+                        if !rawWeb.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Button {
+                                store.updateNasUrls(lanUrl: lanUrlInput, tailscaleUrl: tailscaleUrlInput)
+                                let norm = rawWeb.lowercased().hasPrefix("http") ? rawWeb : "http://\(rawWeb)"
+                                if let url = URL(string: norm) { openURL(url) }
+                            } label: {
+                                Label("Open CalendarS Web UI in Browser", systemImage: "safari")
+                            }
+                        }
                     } else {
-                        TextField("NAS URL (e.g. http://192.168.1.50:8787)", text: $serverUrlInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
                         SecureField("Passphrase", text: $passphraseInput)
                         Button {
-                            store.pairWithNas(serverUrl: serverUrlInput, passphrase: passphraseInput)
+                            store.pairWithNas(
+                                lanUrl: lanUrlInput,
+                                tailscaleUrl: tailscaleUrlInput,
+                                passphrase: passphraseInput
+                            )
                             passphraseInput = ""
                         } label: {
                             Label("Connect & Sync", systemImage: "externaldrive.connected.to.line.below")
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(
-                            serverUrlInput.trimmingCharacters(in: .whitespaces).isEmpty ||
+                            (lanUrlInput.trimmingCharacters(in: .whitespaces).isEmpty &&
+                             tailscaleUrlInput.trimmingCharacters(in: .whitespaces).isEmpty) ||
                             passphraseInput.trimmingCharacters(in: .whitespaces).isEmpty ||
                             store.nasSyncStatus.state == .syncing
                         )
                     }
                 } header: {
-                    Text("Self-Hosted NAS Sync")
+                    Text("Self-Hosted CalendarS NAS Sync")
                 } footer: {
-                    Text("All shifts and events save offline on your iPhone and sync directly to your NAS when on local Wi-Fi or Tailscale. No Google account required.")
+                    Text("Tries LAN first for instant local sync and automatically falls back to Tailscale when away from home.")
                 }
 
                 // 2. Shift Presets
@@ -220,7 +245,7 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                 }
             }
-            .navigationTitle("CalendarS Settings")
+            .navigationTitle("NAS & Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -228,7 +253,8 @@ struct SettingsView: View {
                 }
             }
             .onAppear {
-                serverUrlInput = store.nasConfig.serverUrl
+                lanUrlInput = store.nasConfig.serverUrl
+                tailscaleUrlInput = store.nasConfig.tailscaleUrl
             }
         }
     }

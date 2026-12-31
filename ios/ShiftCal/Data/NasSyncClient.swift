@@ -59,18 +59,61 @@ public struct NasSyncStatus: Sendable {
     public var lastSyncAt: Int64 = 0
     public var pendingChanges: Int = 0
     public var message: String = "Offline only"
+    public var activeRoute: String = ""
 }
 
 public struct NasConfig: Codable, Sendable {
     public var serverUrl: String = ""
+    public var tailscaleUrl: String = ""
+    public var lastRoute: String = ""
     public var syncToken: String = ""
     public var serverName: String = ""
     public var autoSync: Bool = true
     public var lastSyncAt: Int64 = 0
 
+    public init(
+        serverUrl: String = "",
+        tailscaleUrl: String = "",
+        lastRoute: String = "",
+        syncToken: String = "",
+        serverName: String = "",
+        autoSync: Bool = true,
+        lastSyncAt: Int64 = 0
+    ) {
+        self.serverUrl = serverUrl
+        self.tailscaleUrl = tailscaleUrl
+        self.lastRoute = lastRoute
+        self.syncToken = syncToken
+        self.serverName = serverName
+        self.autoSync = autoSync
+        self.lastSyncAt = lastSyncAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        serverUrl = try c.decodeIfPresent(String.self, forKey: .serverUrl) ?? ""
+        tailscaleUrl = try c.decodeIfPresent(String.self, forKey: .tailscaleUrl) ?? ""
+        lastRoute = try c.decodeIfPresent(String.self, forKey: .lastRoute) ?? ""
+        syncToken = try c.decodeIfPresent(String.self, forKey: .syncToken) ?? ""
+        serverName = try c.decodeIfPresent(String.self, forKey: .serverName) ?? ""
+        autoSync = try c.decodeIfPresent(Bool.self, forKey: .autoSync) ?? true
+        lastSyncAt = try c.decodeIfPresent(Int64.self, forKey: .lastSyncAt) ?? 0
+    }
+
     public var isConfigured: Bool {
-        !serverUrl.trimmingCharacters(in: .whitespaces).isEmpty &&
-        !syncToken.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasUrl = !serverUrl.trimmingCharacters(in: .whitespaces).isEmpty ||
+            !tailscaleUrl.trimmingCharacters(in: .whitespaces).isEmpty
+        return hasUrl && !syncToken.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    public var activeWebUiUrl: String {
+        if lastRoute == "Tailscale" && !tailscaleUrl.trimmingCharacters(in: .whitespaces).isEmpty {
+            return tailscaleUrl
+        }
+        if !serverUrl.trimmingCharacters(in: .whitespaces).isEmpty {
+            return serverUrl
+        }
+        return tailscaleUrl
     }
 }
 
@@ -196,6 +239,61 @@ final class NasSyncClient {
             return trimmed
         }
         return "http://\(trimmed)"
+    }
+
+    func pairWithFallback(
+        lanUrl rawLan: String,
+        tailscaleUrl rawTs: String,
+        passphrase: String
+    ) async throws -> (lanUrl: String, tailscaleUrl: String, route: String, token: String, serverName: String) {
+        let lan = normalizeUrl(rawLan)
+        let ts = normalizeUrl(rawTs)
+        var candidates: [(String, String)] = []
+        if !lan.isEmpty { candidates.append(("LAN", lan)) }
+        if !ts.isEmpty && ts.lowercased() != lan.lowercased() { candidates.append(("Tailscale", ts)) }
+        guard !candidates.isEmpty else { throw NasSyncError.invalidUrl }
+
+        var lastError: Error = NasSyncError.offline("Could not reach NAS")
+        for (route, base) in candidates {
+            do {
+                let res = try await pair(rawUrl: base, passphrase: passphrase)
+                return (lan, ts, route, res.token, res.serverName)
+            } catch let err as NasSyncError {
+                if case .unauthorized = err { throw err }
+                lastError = err
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    func syncWithFallback(
+        lanUrl rawLan: String,
+        tailscaleUrl rawTs: String,
+        token: String,
+        payload: NasSyncRequest
+    ) async throws -> (route: String, response: NasSyncResponse) {
+        let lan = normalizeUrl(rawLan)
+        let ts = normalizeUrl(rawTs)
+        var candidates: [(String, String)] = []
+        if !lan.isEmpty { candidates.append(("LAN", lan)) }
+        if !ts.isEmpty && ts.lowercased() != lan.lowercased() { candidates.append(("Tailscale", ts)) }
+        guard !candidates.isEmpty else { throw NasSyncError.invalidUrl }
+
+        var lastError: Error = NasSyncError.offline("NAS unreachable (offline mode)")
+        for (route, base) in candidates {
+            do {
+                let resp = try await sync(rawUrl: base, token: token, payload: payload)
+                return (route, resp)
+            } catch let err as NasSyncError {
+                if case .unauthorized = err { throw err }
+                lastError = err
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
     }
 
     func pair(rawUrl: String, passphrase: String) async throws -> (url: String, token: String, serverName: String) {

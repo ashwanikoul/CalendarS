@@ -113,6 +113,18 @@ data class NasSyncResponse(
 class NasAuthException(message: String) : Exception(message)
 class NasOfflineException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+data class NasPairOutcome(
+    val normalizedLanUrl: String,
+    val normalizedTailscaleUrl: String,
+    val route: String,
+    val response: NasPairResponse,
+)
+
+data class NasSyncOutcome(
+    val route: String,
+    val response: NasSyncResponse,
+)
+
 class NasSyncClient {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -131,69 +143,110 @@ class NasSyncClient {
         }
     }
 
-    suspend fun pair(rawServerUrl: String, passphrase: String): Result<Pair<String, NasPairResponse>> =
-        withContext(Dispatchers.IO) {
-            val baseUrl = normalizeUrl(rawServerUrl)
-            if (baseUrl.isEmpty()) {
-                return@withContext Result.failure(IllegalArgumentException("Enter your NAS server URL"))
-            }
-            val payload = json.encodeToString(NasPairRequest(passphrase = passphrase.trim()))
+    suspend fun pairWithFallback(
+        rawLanUrl: String,
+        rawTailscaleUrl: String,
+        passphrase: String,
+    ): Result<NasPairOutcome> = withContext(Dispatchers.IO) {
+        val lanUrl = normalizeUrl(rawLanUrl)
+        val tsUrl = normalizeUrl(rawTailscaleUrl)
+        val candidates = buildList {
+            if (lanUrl.isNotEmpty()) add("LAN" to lanUrl)
+            if (tsUrl.isNotEmpty() && !tsUrl.equals(lanUrl, ignoreCase = true)) add("Tailscale" to tsUrl)
+        }
+        if (candidates.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a LAN or Tailscale NAS URL"))
+        }
+
+        val payload = json.encodeToString(NasPairRequest(passphrase = passphrase.trim()))
+        var lastErr: Throwable? = null
+        candidates.forEachIndexed { idx, (route, baseUrl) ->
+            val timeoutMs = if (candidates.size > 1 && idx == 0) 2_500 else 4_500
             try {
-                val (code, body) = postJson("$baseUrl/api/auth/pair", payload, bearerToken = null)
+                val (code, body) = postJson("$baseUrl/api/auth/pair", payload, bearerToken = null, connectTimeoutMs = timeoutMs)
                 val parsed = runCatching { json.decodeFromString<NasPairResponse>(body) }.getOrNull()
                 when (code) {
                     in 200..299 -> {
                         if (parsed != null && parsed.ok && parsed.token.isNotBlank()) {
-                            Result.success(baseUrl to parsed)
+                            return@withContext Result.success(
+                                NasPairOutcome(
+                                    normalizedLanUrl = lanUrl,
+                                    normalizedTailscaleUrl = tsUrl,
+                                    route = route,
+                                    response = parsed,
+                                ),
+                            )
                         } else {
-                            Result.failure(IOException(parsed?.error ?: "Unexpected NAS response"))
+                            lastErr = IOException(parsed?.error ?: "Unexpected NAS response ($route)")
                         }
                     }
-                    401 -> Result.failure(NasAuthException(parsed?.error ?: "Incorrect passphrase"))
-                    else -> Result.failure(IOException(parsed?.error ?: "NAS error (HTTP $code)"))
+                    401 -> return@withContext Result.failure(NasAuthException(parsed?.error ?: "Incorrect passphrase"))
+                    else -> lastErr = IOException(parsed?.error ?: "NAS error HTTP $code ($route)")
                 }
             } catch (e: Exception) {
-                Result.failure(NasOfflineException("Could not reach NAS at $baseUrl", e))
+                lastErr = NasOfflineException("Could not reach NAS via $route ($baseUrl)", e)
             }
         }
+        Result.failure(lastErr ?: NasOfflineException("Could not reach NAS"))
+    }
 
-    suspend fun sync(
-        rawServerUrl: String,
+    suspend fun syncWithFallback(
+        rawLanUrl: String,
+        rawTailscaleUrl: String,
+        preferredRoute: String,
         token: String,
         request: NasSyncRequest,
-    ): Result<NasSyncResponse> = withContext(Dispatchers.IO) {
-        val baseUrl = normalizeUrl(rawServerUrl)
-        if (baseUrl.isEmpty() || token.isBlank()) {
+    ): Result<NasSyncOutcome> = withContext(Dispatchers.IO) {
+        val lanUrl = normalizeUrl(rawLanUrl)
+        val tsUrl = normalizeUrl(rawTailscaleUrl)
+        if ((lanUrl.isEmpty() && tsUrl.isEmpty()) || token.isBlank()) {
             return@withContext Result.failure(NasOfflineException("NAS not configured"))
         }
-        val payload = json.encodeToString(request)
-        try {
-            val (code, body) = postJson("$baseUrl/api/sync", payload, bearerToken = token)
-            val parsed = runCatching { json.decodeFromString<NasSyncResponse>(body) }.getOrNull()
-            when (code) {
-                in 200..299 -> {
-                    if (parsed != null) {
-                        Result.success(parsed)
-                    } else {
-                        Result.failure(IOException("Invalid sync response"))
-                    }
-                }
-                401 -> Result.failure(NasAuthException(parsed?.error ?: "Sync token rejected — re-pair in Settings"))
-                else -> Result.failure(NasOfflineException(parsed?.error ?: "NAS returned HTTP $code"))
-            }
-        } catch (e: Exception) {
-            Result.failure(NasOfflineException("NAS unreachable (offline mode)", e))
+        // Always prefer LAN first (fastest when at home), falling back seamlessly to Tailscale
+        val candidates = buildList {
+            if (lanUrl.isNotEmpty()) add("LAN" to lanUrl)
+            if (tsUrl.isNotEmpty() && !tsUrl.equals(lanUrl, ignoreCase = true)) add("Tailscale" to tsUrl)
+        }.let { list ->
+            // If Tailscale worked last time and both exist, still try LAN quickly (2s) so returning home switches back to LAN
+            list
         }
+
+        val payload = json.encodeToString(request)
+        var lastErr: Throwable? = null
+        candidates.forEachIndexed { idx, (route, baseUrl) ->
+            val timeoutMs = if (candidates.size > 1 && idx == 0) 2_200 else 4_500
+            try {
+                val (code, body) = postJson("$baseUrl/api/sync", payload, bearerToken = token, connectTimeoutMs = timeoutMs)
+                val parsed = runCatching { json.decodeFromString<NasSyncResponse>(body) }.getOrNull()
+                when (code) {
+                    in 200..299 -> {
+                        if (parsed != null) {
+                            return@withContext Result.success(NasSyncOutcome(route = route, response = parsed))
+                        } else {
+                            lastErr = IOException("Invalid sync response ($route)")
+                        }
+                    }
+                    401 -> return@withContext Result.failure(
+                        NasAuthException(parsed?.error ?: "Sync token rejected — sign in again"),
+                    )
+                    else -> lastErr = NasOfflineException(parsed?.error ?: "NAS returned HTTP $code ($route)")
+                }
+            } catch (e: Exception) {
+                lastErr = NasOfflineException("NAS unreachable via $route", e)
+            }
+        }
+        Result.failure(lastErr ?: NasOfflineException("NAS unreachable (offline mode)"))
     }
 
     private fun postJson(
         endpoint: String,
         jsonBody: String,
         bearerToken: String?,
+        connectTimeoutMs: Int = 4_500,
     ): Pair<Int, String> {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 4_500
+            connectTimeout = connectTimeoutMs
             readTimeout = 8_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")

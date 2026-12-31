@@ -137,15 +137,27 @@ final class CalendarStore: ObservableObject {
         rebuildSchedules()
     }
 
-    // MARK: - NAS Sync
+    // MARK: - NAS Sync (LAN + Tailscale Failover)
 
-    func pairWithNas(serverUrl: String, passphrase: String) {
+    func updateNasUrls(lanUrl: String, tailscaleUrl: String) {
+        nasConfig.serverUrl = nasClient.normalizeUrl(lanUrl)
+        nasConfig.tailscaleUrl = nasClient.normalizeUrl(tailscaleUrl)
+        persistOnly()
+    }
+
+    func pairWithNas(lanUrl: String, tailscaleUrl: String, passphrase: String) {
         nasSyncStatus.state = .syncing
         nasSyncStatus.message = "Connecting to NAS…"
         Task {
             do {
-                let paired = try await nasClient.pair(rawUrl: serverUrl, passphrase: passphrase)
-                nasConfig.serverUrl = paired.url
+                let paired = try await nasClient.pairWithFallback(
+                    lanUrl: lanUrl,
+                    tailscaleUrl: tailscaleUrl,
+                    passphrase: passphrase
+                )
+                nasConfig.serverUrl = paired.lanUrl
+                nasConfig.tailscaleUrl = paired.tailscaleUrl
+                nasConfig.lastRoute = paired.route
                 nasConfig.syncToken = paired.token
                 nasConfig.serverName = paired.serverName
                 nasConfig.lastSyncAt = 0
@@ -168,10 +180,13 @@ final class CalendarStore: ObservableObject {
     }
 
     func disconnectNas() {
-        nasConfig = NasConfig()
+        nasConfig.syncToken = ""
+        nasConfig.serverName = ""
+        nasConfig.lastSyncAt = 0
+        nasConfig.lastRoute = ""
         persistOnly()
         nasSyncStatus = NasSyncStatus(state: .notConfigured, lastSyncAt: 0, pendingChanges: 0, message: "Offline only")
-        showToast("Disconnected from NAS")
+        showToast("Signed out of NAS")
     }
 
     func setNasAutoSync(_ enabled: Bool) {
@@ -289,8 +304,9 @@ final class CalendarStore: ObservableObject {
             }
 
         do {
-            let resp = try await nasClient.sync(
-                rawUrl: nasConfig.serverUrl,
+            let outcome = try await nasClient.syncWithFallback(
+                lanUrl: nasConfig.serverUrl,
+                tailscaleUrl: nasConfig.tailscaleUrl,
                 token: nasConfig.syncToken,
                 payload: NasSyncRequest(
                     deviceId: "ios",
@@ -301,8 +317,11 @@ final class CalendarStore: ObservableObject {
                     events: pushEvents
                 )
             )
+            let resp = outcome.response
+            let route = outcome.route
             applyServerResponse(resp)
             nasConfig.lastSyncAt = max(resp.serverTime ?? nowMs(), nowMs())
+            nasConfig.lastRoute = route
             if let name = resp.serverName, !name.isEmpty { nasConfig.serverName = name }
             persistOnly()
             rebuildSchedules()
@@ -312,9 +331,10 @@ final class CalendarStore: ObservableObject {
                 state: .synced,
                 lastSyncAt: nasConfig.lastSyncAt,
                 pendingChanges: 0,
-                message: "Synced with \(nasConfig.serverName)"
+                message: "Synced with \(nasConfig.serverName) (\(route))",
+                activeRoute: route
             )
-            if !silent { showToast("Synced with \(nasConfig.serverName)") }
+            if !silent { showToast("Synced with \(nasConfig.serverName) (\(route))") }
         } catch let err as NasSyncError {
             if case .unauthorized = err {
                 nasSyncStatus = NasSyncStatus(state: .authError, lastSyncAt: nasConfig.lastSyncAt, pendingChanges: countPendingChanges(), message: err.localizedDescription)
